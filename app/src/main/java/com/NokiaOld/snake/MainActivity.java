@@ -60,6 +60,13 @@ public final class MainActivity extends Activity {
     private LinearLayout phoneLayer;
     private TextView phoneStatus, phoneAction;
     private boolean phoneModern;
+    private SnakeEntitlements aiAccess;
+    private SnakeBilling aiBilling;
+    private AlertDialog aiDialog;
+    private TextView aiStatus, aiToggle;
+    private final TextView[] aiBuy = new TextView[3];
+    private static final String[] AI_NAMES = {"Snake Pro", "Snake Premium", "Snake ULTRA"};
+    private static final String[] AI_TARGETS = {"20", "90", "129"};
     private boolean bossPromptSeen, phoneBossPromptSeen, bossPromptPhone;
     private AlertDialog bossDialog;
 
@@ -101,6 +108,7 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             if (!resumed || game.phase != Game.RUNNING) return;
             Game.Snapshot before = game.snapshot();
+            if (aiAccess.aiEnabled()) game.turn(SnakeAi.choose(before, aiAccess.tier()));
             game.tick();
             Game.Snapshot after = game.snapshot();
             log.detail("Tick | head=" + Game.x(after.cells[0]) + "," + Game.z(after.cells[0])
@@ -147,6 +155,11 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(0);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         prefs = getSharedPreferences("snake", MODE_PRIVATE);
+        aiAccess = new SnakeEntitlements(this);
+        aiBilling = new SnakeBilling(this, aiAccess);
+        aiBilling.listen(message -> {
+            if (aiDialog != null && aiDialog.isShowing()) refreshAiPanel(message);
+        });
         best = prefs.getInt("best", 0);
         log.verbose = prefs.getBoolean("verbose", false);
         log.event("Session started");
@@ -337,6 +350,10 @@ public final class MainActivity extends Activity {
         TextView phoneGames = headerButton("Phone games");
         phoneGames.setOnClickListener(v -> choosePhoneGame());
         info.addView(phoneGames, -1, dp(36));
+        gap(info, 5, false);
+        TextView aiButton = headerButton("Snake Ai");
+        aiButton.setOnClickListener(v -> openSnakeAi());
+        info.addView(aiButton, -1, dp(36));
         panel.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         gap(panel, 12, true);
         LinearLayout pad = column();
@@ -381,7 +398,8 @@ public final class MainActivity extends Activity {
         }
         instruction.setText("Swipe or use the arrows to steer.");
         switch (game.phase) {
-            case Game.RUNNING: statusText.setText(game.boss.active() ? "Hard · Boss mode" : "Playing"); action.setText("Pause"); break;
+            case Game.RUNNING: statusText.setText(aiAccess.aiEnabled() ? "Snake Ai · " + AI_NAMES[aiAccess.tier() - 1]
+                    : game.boss.active() ? "Hard · Boss mode" : "Playing"); action.setText("Pause"); break;
             case Game.PAUSED: statusText.setText("Paused"); action.setText("Resume"); break;
             case Game.OVER: statusText.setText("Game over"); action.setText("Play again"); break;
             case Game.WON: statusText.setText("You won!"); action.setText("Play again"); break;
@@ -644,6 +662,79 @@ public final class MainActivity extends Activity {
             log.event("Game paused for dialog");
         }
     }
+    private void openSnakeAi() {
+        pauseForDialog();
+        aiAccess.claimDaily();
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout panel = column();
+        panel.setPadding(dp(20), dp(10), dp(20), dp(16));
+        scroll.addView(panel);
+        panel.addView(text("Choose a lifetime plan or enter an unlock code. Snake Ai plays the 3D board.", 14, MUTED, false));
+        gap(panel, 12, false);
+        EditText code = new EditText(this);
+        code.setSingleLine(true);
+        code.setHint("Unlock code");
+        code.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        panel.addView(code);
+        TextView redeem = headerButton("Redeem code");
+        redeem.setOnClickListener(v -> {
+            int tier = SnakeEntitlements.codeTier(code.getText().toString());
+            if (tier == 0) { code.setError("Code not recognized"); return; }
+            aiAccess.redeem(tier);
+            code.setText("");
+            refreshAiPanel(AI_NAMES[tier - 1] + " unlocked.");
+        });
+        panel.addView(redeem, -1, dp(44));
+        gap(panel, 12, false);
+        for (int i = 0; i < 3; i++) {
+            final int tier = i + 1;
+            panel.addView(text(AI_NAMES[i] + " · target " + AI_TARGETS[i] + " SAR/USD", 16, WHITE, true));
+            String description = i == 0 ? "Shortest-path planner"
+                    : i == 1 ? "Path planner with tail and space checks"
+                    : "Cycle-aware planner · 79 coins per UTC day";
+            panel.addView(text(description, 13, MUTED, false));
+            aiBuy[i] = headerButton("Buy with Google Play");
+            aiBuy[i].setOnClickListener(v -> aiBilling.buy(tier));
+            panel.addView(aiBuy[i], -1, dp(44));
+            gap(panel, 10, false);
+        }
+        aiStatus = text("", 13, LIME, false);
+        panel.addView(aiStatus);
+        TextView restore = headerButton("Restore Play purchases");
+        restore.setOnClickListener(v -> aiBilling.restore());
+        panel.addView(restore, -1, dp(44));
+        gap(panel, 8, false);
+        aiToggle = headerButton("Enable Snake Ai");
+        aiToggle.setOnClickListener(v -> {
+            if (aiAccess.tier() == 0) return;
+            aiAccess.setAiEnabled(!aiAccess.aiEnabled());
+            refreshAiPanel(aiAccess.aiEnabled() ? "Snake Ai enabled." : "Snake Ai disabled.");
+            refreshLabels();
+        });
+        panel.addView(aiToggle, -1, dp(46));
+        aiDialog = new AlertDialog.Builder(this).setTitle("Snake Ai").setView(scroll)
+                .setPositiveButton("Close", null).create();
+        aiDialog.setOnDismissListener(d -> { aiDialog = null; aiStatus = null; aiToggle = null; });
+        aiDialog.show();
+        refreshAiPanel("");
+        aiBilling.connect();
+    }
+    private void refreshAiPanel(String message) {
+        if (aiStatus == null) return;
+        int tier = aiAccess.tier();
+        String status = (tier == 0 ? "No plan unlocked" : AI_NAMES[tier - 1] + " owned")
+                + " · Coins " + aiAccess.coins();
+        if (!aiBilling.configured()) status += "\nCard checkout requires Play products and a verification server.";
+        if (message != null && !message.isEmpty()) status += "\n" + message;
+        aiStatus.setText(status);
+        aiToggle.setText(aiAccess.aiEnabled() ? "Disable Snake Ai" : "Enable Snake Ai");
+        aiToggle.setEnabled(tier > 0);
+        for (int i = 0; i < 3; i++) if (aiBuy[i] != null) {
+            String price = aiBilling.price(i + 1);
+            aiBuy[i].setText(tier >= i + 1 ? "Owned" : price == null ? "Buy with Google Play" : "Buy · " + price);
+            aiBuy[i].setEnabled(tier < i + 1 && aiBilling.configured() && price != null);
+        }
+    }
     private void openProfile() {
         pauseForDialog();
         LinearLayout fields = column();
@@ -762,6 +853,11 @@ public final class MainActivity extends Activity {
     private void steer(int direction) {
         if (phoneGame != null) { phoneGame.turn(direction); return; }
         if (intro != null) return;
+        if (aiAccess.aiEnabled() && game.phase == Game.RUNNING) {
+            aiAccess.setAiEnabled(false);
+            refreshLabels();
+            Toast.makeText(this, "Snake Ai off · manual control", Toast.LENGTH_SHORT).show();
+        }
         boolean accepted = game.turn(direction);
         log.detail("Turn " + direction + (accepted ? " queued" : " ignored"));
     }
@@ -772,10 +868,16 @@ public final class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
+        aiAccess.claimDaily();
+        aiBilling.connect();
         board.onResume();
         if (intro != null) handler.postDelayed(introStep, 450);
         schedule();
         schedulePhone();
+    }
+    @Override protected void onDestroy() {
+        if (aiBilling != null) aiBilling.close();
+        super.onDestroy();
     }
     @Override protected void onPause() {
         resumed = false;

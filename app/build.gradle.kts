@@ -12,9 +12,16 @@ android {
         applicationId = "com.NokiaOld.snake"
         minSdk = 24
         targetSdk = 37
-        versionCode = 4
-        versionName = "1.3"
+        val verificationUrl = providers.gradleProperty("snakeVerificationUrl").orElse("").get()
+        require(verificationUrl.isEmpty() || verificationUrl.matches(Regex("https://[A-Za-z0-9./_:-]+")))
+        buildConfigField("String", "SNAKE_VERIFICATION_URL", 34.toChar() + verificationUrl + 34.toChar())
+        versionCode = 5
+        versionName = "1.4"
 
+    }
+
+    buildFeatures {
+        buildConfig = true
     }
 
     buildTypes {
@@ -32,5 +39,6 @@ android {
 }
 
 dependencies {
+    implementation("com.android.billingclient:billing:8.3.0")
     testImplementation(libs.junit)
 }
