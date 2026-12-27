@@ -3,6 +3,7 @@ package com.NokiaOld.snake;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Context;
+import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.res.ColorStateList;
 import android.content.res.Configuration;
@@ -14,6 +15,7 @@ import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.opengl.GLSurfaceView;
+import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -21,6 +23,7 @@ import android.os.Looper;
 import android.text.InputFilter;
 import android.text.InputType;
 import android.text.TextUtils;
+import android.text.util.Linkify;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -32,6 +35,7 @@ import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 public final class MainActivity extends Activity {
     private static final int BG = 0xFF0B1023, PANEL = 0xFF171F39, EDGE = 0xFF303B5A;
@@ -50,6 +54,22 @@ public final class MainActivity extends Activity {
     private FrameLayout layers;
     private LinearLayout gameRoot, milestoneLayer;
     private boolean milestoneSeen, milestonePreview, resumeAfterMilestone;
+    private PhoneArt phoneArt;
+    private PhoneGame phoneGame;
+    private PhonePlayView phoneView;
+    private LinearLayout phoneLayer;
+    private TextView phoneStatus, phoneAction;
+    private boolean phoneModern;
+
+    private final Runnable phoneStep = new Runnable() {
+        @Override public void run() {
+            if (!resumed || phoneGame == null || phoneGame.phase != Game.RUNNING) return;
+            phoneGame.tick();
+            phoneView.invalidate();
+            refreshPhone();
+            schedulePhone();
+        }
+    };
 
     private final Runnable introStep = new Runnable() {
         @Override public void run() {
@@ -120,7 +140,12 @@ public final class MainActivity extends Activity {
         if (state == null) beginIntro();
         else snap();
         refreshLabels();
-        if (state != null && state.getBoolean("milestoneShowing", false)) showMilestone();
+        if (state != null && state.getBoolean("milestoneShowing", false)) {
+            showMilestone();
+            if (state.getBoolean("phoneShowing", false)) openPhone(state.getBoolean("phoneModern"), state);
+        } else if (state != null && state.getBoolean("phoneShowing", false)) {
+            openPhone(state.getBoolean("phoneModern"), state);
+        }
     }
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -278,6 +303,10 @@ public final class MainActivity extends Activity {
             schedule();
         });
         info.addView(action, -1, dp(44));
+        gap(info, 5, false);
+        TextView phoneGames = headerButton("Phone games");
+        phoneGames.setOnClickListener(v -> choosePhoneGame());
+        info.addView(phoneGames, -1, dp(36));
         panel.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         gap(panel, 12, true);
         LinearLayout pad = column();
@@ -356,8 +385,22 @@ public final class MainActivity extends Activity {
         TextView title = text("Did you know what’s missing?", 29, WHITE, true);
         title.setGravity(Gravity.CENTER);
         milestoneLayer.addView(title, -1, -2);
-        MilestoneArtView art = new MilestoneArtView(this);
+        if (phoneArt == null) phoneArt = new PhoneArt(this);
+        MilestoneArtView art = new MilestoneArtView(this, phoneArt);
         milestoneLayer.addView(art, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout choices = row();
+        TextView classic = headerButton("Play classic");
+        classic.setOnClickListener(v -> openPhone(false, null));
+        choices.addView(classic, new LinearLayout.LayoutParams(0, dp(44), 1));
+        gap(choices, 8, true);
+        TextView color = headerButton("Play color");
+        color.setOnClickListener(v -> openPhone(true, null));
+        choices.addView(color, new LinearLayout.LayoutParams(0, dp(44), 1));
+        milestoneLayer.addView(choices, -1, -2);
+        TextView credits = text("Image credits & videos", 12, MUTED, false);
+        credits.setGravity(Gravity.CENTER);
+        credits.setOnClickListener(v -> openCredits());
+        milestoneLayer.addView(credits, -1, dp(36));
         TextView next = text("Continue game", 16, BG, true);
         next.setGravity(Gravity.CENTER);
         clickable(next, LIME, 16, 0);
@@ -384,8 +427,133 @@ public final class MainActivity extends Activity {
         refreshLabels();
         schedule();
     }
+    private void openCredits() {
+        TextView credit = text("Classic 3310 photograph by J-P Kärnä, edited by Ausis. "
+                + "CC BY-SA 3.0. Resized for display with a game overlay.\n"
+                + "https://commons.wikimedia.org/wiki/File:Nokia_3310.png\n"
+                + "https://creativecommons.org/licenses/by-sa/3.0/\n\n"
+                + "Color 3310 photograph by bijutoha. CC0 1.0. Resized and displayed with a game overlay.\n"
+                + "https://commons.wikimedia.org/wiki/File:Nokia_3310_2017.png\n"
+                + "https://creativecommons.org/publicdomain/zero/1.0/\n\n"
+                + "Original 3310 Snake II handheld footage\n"
+                + "https://www.youtube.com/watch?v=WIQxLnCLzHM", 14, WHITE, false);
+        credit.setPadding(dp(20), dp(16), dp(20), dp(16));
+        Linkify.addLinks(credit, Linkify.WEB_URLS);
+        credit.setMovementMethod(android.text.method.LinkMovementMethod.getInstance());
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(credit);
+        new AlertDialog.Builder(this).setTitle("Image credits & videos").setView(scroll)
+                .setPositiveButton("Done", null)
+                .setNeutralButton("Watch color gameplay", (d, which) -> {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW,
+                                Uri.parse("https://www.youtube.com/watch?v=7hEZYA0FVso")));
+                    } catch (android.content.ActivityNotFoundException e) {
+                        Toast.makeText(this, "No app available to open the video", Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
+    }
+    private void openPhone(boolean modern, Bundle saved) {
+        if (phoneLayer != null) return;
+        if (phoneArt == null) phoneArt = new PhoneArt(this);
+        phoneModern = modern;
+        phoneGame = new PhoneGame();
+        if (saved != null) {
+            phoneGame.restore(saved.getIntArray("phoneCells"), saved.getInt("phoneDir"),
+                    saved.getInt("phoneFood", -1), saved.getInt("phoneScore"), saved.getInt("phonePhase"));
+        }
+        if (milestoneLayer != null) milestoneLayer.setVisibility(View.GONE);
+        else {
+            gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+            board.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        }
+        phoneLayer = column();
+        phoneLayer.setBackgroundColor(BG);
+        phoneLayer.setClickable(true);
+        phoneLayer.setPadding(dp(16), dp(12), dp(16), dp(12));
+        if (Build.VERSION.SDK_INT >= 30) {
+            phoneLayer.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets b = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout());
+                v.setPadding(dp(16) + b.left, dp(12) + b.top, dp(16) + b.right, dp(12) + b.bottom);
+                return insets;
+            });
+        }
+        LinearLayout header = row();
+        TextView title = text(modern ? "Color Snake" : "Classic Snake", 24, WHITE, true);
+        header.addView(title, new LinearLayout.LayoutParams(0, -2, 1));
+        TextView back = headerButton("Back");
+        back.setOnClickListener(v -> closePhone());
+        header.addView(back, dp(62), dp(42));
+        phoneLayer.addView(header, -1, -2);
+        phoneStatus = text("", 14, LIME, true);
+        phoneLayer.addView(phoneStatus);
+        phoneLayer.addView(text("Swipe or tap 2 / 4 / 6 / 8 to steer.", 12, MUTED, false));
+        phoneView = new PhonePlayView(this, phoneArt, phoneGame, modern, this::steer);
+        phoneLayer.addView(phoneView, new LinearLayout.LayoutParams(-1, 0, 1));
+        LinearLayout controls = row();
+        LinearLayout actions = column();
+        phoneAction = headerButton("Pause");
+        clickable(phoneAction, LIME, 14, 0);
+        phoneAction.setTextColor(BG);
+        phoneAction.setOnClickListener(v -> {
+            phoneGame.toggle(); phoneView.invalidate(); refreshPhone(); schedulePhone();
+        });
+        actions.addView(phoneAction, -1, dp(44));
+        gap(actions, 6, false);
+        TextView reset = headerButton("Restart");
+        reset.setOnClickListener(v -> {
+            phoneGame.reset(); phoneGame.toggle(); phoneView.invalidate(); refreshPhone(); schedulePhone();
+        });
+        actions.addView(reset, -1, dp(42));
+        controls.addView(actions, new LinearLayout.LayoutParams(0, -2, 1));
+        gap(controls, 12, true);
+        LinearLayout pad = column();
+        addPadRow(pad, -1, Game.UP, -1); gap(pad, 3, false);
+        addPadRow(pad, Game.LEFT, -1, Game.RIGHT); gap(pad, 3, false);
+        addPadRow(pad, -1, Game.DOWN, -1);
+        controls.addView(pad, -2, -2);
+        phoneLayer.addView(controls, -1, -2);
+        layers.addView(phoneLayer, new FrameLayout.LayoutParams(-1, -1));
+        phoneLayer.requestApplyInsets();
+        refreshPhone();
+        schedulePhone();
+    }
+    private void refreshPhone() {
+        if (phoneGame == null) return;
+        String state = phoneGame.phase == Game.RUNNING ? "Playing"
+                : phoneGame.phase == Game.PAUSED ? "Paused"
+                : phoneGame.phase == Game.READY ? "Ready" : phoneGame.phase == Game.WON ? "You won" : "Game over";
+        phoneStatus.setText(state + " · Score " + phoneGame.score);
+        phoneAction.setText(phoneGame.phase == Game.RUNNING ? "Pause"
+                : phoneGame.phase == Game.PAUSED ? "Resume" : phoneGame.phase == Game.READY ? "Start" : "Play again");
+    }
+    private void schedulePhone() {
+        handler.removeCallbacks(phoneStep);
+        if (resumed && phoneGame != null && phoneGame.phase == Game.RUNNING)
+            handler.postDelayed(phoneStep, phoneGame.interval());
+    }
+    private void closePhone() {
+        if (phoneLayer == null) return;
+        handler.removeCallbacks(phoneStep);
+        layers.removeView(phoneLayer);
+        phoneLayer = null; phoneGame = null; phoneView = null;
+        if (milestoneLayer != null) milestoneLayer.setVisibility(View.VISIBLE);
+        else {
+            gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+            board.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        }
+    }
+    private void choosePhoneGame() {
+        pauseForDialog();
+        new AlertDialog.Builder(this).setTitle("Phone games")
+                .setItems(new String[]{"Classic 3310", "Color 3310"}, (dialog, which) -> openPhone(which == 1, null))
+                .setNegativeButton("Cancel", null)
+                .setNeutralButton("Credits & videos", (dialog, which) -> openCredits()).show();
+    }
     @Override public void onBackPressed() {
-        if (milestoneLayer != null) closeMilestone();
+        if (phoneLayer != null) closePhone();
+        else if (milestoneLayer != null) closeMilestone();
         else super.onBackPressed();
     }
     private void pauseForDialog() {
@@ -514,6 +682,7 @@ public final class MainActivity extends Activity {
         refreshLabels();
     }
     private void steer(int direction) {
+        if (phoneGame != null) { phoneGame.turn(direction); return; }
         if (intro != null) return;
         boolean accepted = game.turn(direction);
         log.detail("Turn " + direction + (accepted ? " queued" : " ignored"));
@@ -528,10 +697,16 @@ public final class MainActivity extends Activity {
         board.onResume();
         if (intro != null) handler.postDelayed(introStep, 450);
         schedule();
+        schedulePhone();
     }
     @Override protected void onPause() {
         resumed = false;
         handler.removeCallbacks(step);
+        handler.removeCallbacks(phoneStep);
+        if (phoneGame != null && phoneGame.phase == Game.RUNNING) {
+            phoneGame.phase = Game.PAUSED;
+            refreshPhone();
+        }
         if (intro != null) endIntro();
         if (game.phase == Game.RUNNING) {
             game.phase = Game.PAUSED;
@@ -553,9 +728,27 @@ public final class MainActivity extends Activity {
         out.putBoolean("milestoneShowing", milestoneLayer != null);
         out.putBoolean("milestonePreview", milestonePreview);
         out.putBoolean("resumeAfterMilestone", resumeAfterMilestone);
+        out.putBoolean("phoneShowing", phoneLayer != null);
+        if (phoneGame != null) {
+            out.putBoolean("phoneModern", phoneModern);
+            out.putIntArray("phoneCells", phoneGame.cells());
+            out.putInt("phoneDir", phoneGame.direction);
+            out.putInt("phoneFood", phoneGame.food);
+            out.putInt("phoneScore", phoneGame.score);
+            out.putInt("phonePhase", phoneGame.phase);
+        }
     }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         int dir;
+        if (phoneGame != null && event.getRepeatCount() == 0) {
+            switch (code) {
+                case KeyEvent.KEYCODE_2: case KeyEvent.KEYCODE_NUMPAD_2: steer(Game.UP); return true;
+                case KeyEvent.KEYCODE_6: case KeyEvent.KEYCODE_NUMPAD_6: steer(Game.RIGHT); return true;
+                case KeyEvent.KEYCODE_8: case KeyEvent.KEYCODE_NUMPAD_8: steer(Game.DOWN); return true;
+                case KeyEvent.KEYCODE_4: case KeyEvent.KEYCODE_NUMPAD_4: steer(Game.LEFT); return true;
+                default: break;
+            }
+        }
         switch (code) {
             case KeyEvent.KEYCODE_DPAD_UP: case KeyEvent.KEYCODE_W: dir = Game.UP; break;
             case KeyEvent.KEYCODE_DPAD_RIGHT: case KeyEvent.KEYCODE_D: dir = Game.RIGHT; break;

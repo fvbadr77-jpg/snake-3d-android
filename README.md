@@ -14,6 +14,17 @@ The opening animation shows the snake collecting an apple. Tap **Skip intro** to
 
 **Console** displays recent session events. Turn on **Debug logging** for movement and tick details. The log is held in memory and does not include profile names.
 
+## Handset images and footage
+
+The playable handset displays use photographs with locally rendered Snake games.
+
+- Classic Nokia 3310 photograph by J-P Kärnä, edited by Ausis, [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/). [Source](https://commons.wikimedia.org/wiki/File:Nokia_3310.png). The image is displayed with a game overlay.
+- Nokia 3310 (2017) photograph by bijutoha, [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). [Source](https://commons.wikimedia.org/wiki/File:Nokia_3310_2017.png). Resized and displayed with a game overlay.
+
+The classic photograph and its adapted display are available under CC BY-SA 3.0. Nokia is a trademark of its owner. This project is an independent game.
+
+Real handset footage is available from [Handheld Gameplayer](https://www.youtube.com/watch?v=WIQxLnCLzHM) and [The Verge](https://www.youtube.com/watch?v=7hEZYA0FVso).
+
 
 ## Build
 
