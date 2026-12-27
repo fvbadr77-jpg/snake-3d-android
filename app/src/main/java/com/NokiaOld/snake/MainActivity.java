@@ -27,6 +27,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 import android.widget.LinearLayout;
+import android.widget.FrameLayout;
 import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.ScrollView;
@@ -46,6 +47,9 @@ public final class MainActivity extends Activity {
     private int best;
     private boolean resumed;
     private IntroSequence intro;
+    private FrameLayout layers;
+    private LinearLayout gameRoot, milestoneLayer;
+    private boolean milestoneSeen, milestonePreview, resumeAfterMilestone;
 
     private final Runnable introStep = new Runnable() {
         @Override public void run() {
@@ -77,6 +81,18 @@ public final class MainActivity extends Activity {
                 best = game.score;
                 prefs.edit().putInt("best", best).apply();
             }
+            if (!milestoneSeen && before.score < 60 && after.score >= 60
+                    && after.phase == Game.RUNNING) {
+                milestoneSeen = true;
+                milestonePreview = false;
+                resumeAfterMilestone = true;
+                game.phase = Game.PAUSED;
+                renderer.show(after, after, 0);
+                refreshLabels();
+                log.event("Score 60 scene opened");
+                showMilestone();
+                return;
+            }
             renderer.show(before, after, game.phase == Game.RUNNING ? game.intervalMillis() : 0);
             refreshLabels();
             schedule();
@@ -96,11 +112,15 @@ public final class MainActivity extends Activity {
         if (state != null) {
             game.restore(state.getIntArray("cells"), state.getInt("dir"), state.getInt("food", -1),
                     state.getInt("score"), state.getInt("phase"));
+            milestoneSeen = state.getBoolean("milestoneSeen", game.score >= 60);
+            milestonePreview = state.getBoolean("milestonePreview", false);
+            resumeAfterMilestone = state.getBoolean("resumeAfterMilestone", false);
         }
         buildUi();
         if (state == null) beginIntro();
         else snap();
         refreshLabels();
+        if (state != null && state.getBoolean("milestoneShowing", false)) showMilestone();
     }
 
     private int dp(float value) { return Math.round(value * getResources().getDisplayMetrics().density); }
@@ -152,7 +172,10 @@ public final class MainActivity extends Activity {
                 return insets;
             });
         }
-        setContentView(root);
+        layers = new FrameLayout(this);
+        gameRoot = root;
+        layers.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        setContentView(layers);
         LinearLayout header = row();
         LinearLayout brand = column();
         TextView eyebrow = text("NEON ARCADE", 11, LIME, true);
@@ -177,6 +200,7 @@ public final class MainActivity extends Activity {
         restart.setOnClickListener(v -> {
             if (intro != null) endIntro();
             game.reset();
+            milestoneSeen = false;
             handler.removeCallbacks(step);
             log.event("Game reset");
             snap();
@@ -246,6 +270,7 @@ public final class MainActivity extends Activity {
         action.setOnClickListener(v -> {
             if (intro != null) { endIntro(); return; }
             handler.removeCallbacks(step);
+            if (game.phase == Game.OVER || game.phase == Game.WON) milestoneSeen = false;
             game.toggle();
             log.event(game.phase == Game.RUNNING ? "Game started or resumed" : "Game paused");
             snap();
@@ -307,6 +332,61 @@ public final class MainActivity extends Activity {
     private void snap() {
         Game.Snapshot s = game.snapshot();
         renderer.show(s, s, 0);
+    }
+    private void showMilestone() {
+        if (milestoneLayer != null) return;
+        milestoneLayer = column();
+        milestoneLayer.setBackgroundColor(BG);
+        milestoneLayer.setClickable(true);
+        milestoneLayer.setFocusableInTouchMode(true);
+        milestoneLayer.setPadding(dp(16), dp(18), dp(16), dp(18));
+        if (Build.VERSION.SDK_INT >= 30) {
+            milestoneLayer.setOnApplyWindowInsetsListener((v, insets) -> {
+                android.graphics.Insets b = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout());
+                v.setPadding(dp(16) + b.left, dp(18) + b.top, dp(16) + b.right, dp(18) + b.bottom);
+                return insets;
+            });
+        }
+        TextView score = text(milestonePreview ? "SCORE 60 · PREVIEW" : "SCORE 60", 12, LIME, true);
+        score.setLetterSpacing(0.18f);
+        score.setGravity(Gravity.CENTER);
+        milestoneLayer.addView(score, -1, -2);
+        gap(milestoneLayer, 10, false);
+        TextView title = text("Did you know what’s missing?", 29, WHITE, true);
+        title.setGravity(Gravity.CENTER);
+        milestoneLayer.addView(title, -1, -2);
+        MilestoneArtView art = new MilestoneArtView(this);
+        milestoneLayer.addView(art, new LinearLayout.LayoutParams(-1, 0, 1));
+        TextView next = text("Continue game", 16, BG, true);
+        next.setGravity(Gravity.CENTER);
+        clickable(next, LIME, 16, 0);
+        next.setOnClickListener(v -> closeMilestone());
+        milestoneLayer.addView(next, -1, dp(52));
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        layers.addView(milestoneLayer, new FrameLayout.LayoutParams(-1, -1));
+        milestoneLayer.requestApplyInsets();
+        milestoneLayer.requestFocus();
+        title.announceForAccessibility("Score 60. Did you know what’s missing?");
+    }
+    private void closeMilestone() {
+        if (milestoneLayer == null) return;
+        layers.removeView(milestoneLayer);
+        milestoneLayer = null;
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        if (resumeAfterMilestone && game.phase == Game.PAUSED) game.phase = Game.RUNNING;
+        milestonePreview = false;
+        resumeAfterMilestone = false;
+        log.event("Score 60 scene closed");
+        snap();
+        refreshLabels();
+        schedule();
+    }
+    @Override public void onBackPressed() {
+        if (milestoneLayer != null) closeMilestone();
+        else super.onBackPressed();
     }
     private void pauseForDialog() {
         if (intro != null) endIntro();
@@ -377,8 +457,13 @@ public final class MainActivity extends Activity {
         scroll.addView(output);
         int height = Math.min(dp(240), getResources().getDisplayMetrics().heightPixels / 3);
         panel.addView(scroll, -1, height);
+        gap(panel, 8, false);
+        TextView preview = headerButton("Preview score 60 scene");
+        preview.setVisibility(log.verbose ? View.VISIBLE : View.GONE);
+        panel.addView(preview, -1, dp(42));
         debug.setOnCheckedChangeListener((button, checked) -> {
             log.verbose = checked;
+            preview.setVisibility(checked ? View.VISIBLE : View.GONE);
             prefs.edit().putBoolean("verbose", checked).apply();
             log.event(checked ? "Debug logging enabled" : "Debug logging disabled");
             output.setText(log.contents());
@@ -388,6 +473,12 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Done", null).setNegativeButton("Clear", null)
                 .setNeutralButton("Replay intro", (d, which) -> beginIntro()).create();
         dialog.setOnShowListener(d -> {
+            preview.setOnClickListener(v -> {
+                dialog.dismiss();
+                milestonePreview = true;
+                resumeAfterMilestone = false;
+                showMilestone();
+            });
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener(v -> {
                 log.clear();
                 output.setText(log.contents());
@@ -458,6 +549,10 @@ public final class MainActivity extends Activity {
         out.putInt("food", s.food);
         out.putInt("score", s.score);
         out.putInt("phase", s.phase);
+        out.putBoolean("milestoneSeen", milestoneSeen);
+        out.putBoolean("milestoneShowing", milestoneLayer != null);
+        out.putBoolean("milestonePreview", milestonePreview);
+        out.putBoolean("resumeAfterMilestone", resumeAfterMilestone);
     }
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         int dir;

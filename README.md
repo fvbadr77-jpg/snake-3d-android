@@ -14,6 +14,7 @@ The opening animation shows the snake collecting an apple. Tap **Skip intro** to
 
 **Console** displays recent session events. Turn on **Debug logging** for movement and tick details. The log is held in memory and does not include profile names.
 
+
 ## Build
 
 Open this folder in Android Studio and run the `app` configuration on an Android device or emulator with OpenGL ES 2.0 support. The minimum Android version is 7.0 (API 24).
