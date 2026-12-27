@@ -62,6 +62,9 @@ public final class MainActivity extends Activity {
     private boolean phoneModern;
     private SnakeEntitlements aiAccess;
     private SnakeBilling aiBilling;
+    private SnakeChatView chatView;
+    private int previousSoftInputMode;
+    private TextView aiTalk;
     private AlertDialog aiDialog;
     private TextView aiStatus, aiToggle;
     private final TextView[] aiBuy = new TextView[3];
@@ -182,6 +185,7 @@ public final class MainActivity extends Activity {
         } else if (state != null && state.getBoolean("phoneShowing", false)) {
             openPhone(state.getBoolean("phoneModern"), state);
         }
+        if (state != null && state.getBoolean("chatShowing", false) && aiAccess.tier() > 0) openChat();
         if (state != null && state.getBoolean("bossDialogShowing", false)) {
             showBossPrompt(state.getBoolean("bossPromptPhone", false));
         }
@@ -354,6 +358,16 @@ public final class MainActivity extends Activity {
         TextView aiButton = headerButton("Snake Ai");
         aiButton.setOnClickListener(v -> openSnakeAi());
         info.addView(aiButton, -1, dp(36));
+        gap(info, 5, false);
+        TextView talk = headerButton("Talk to Snake Ai");
+        talk.setOnClickListener(v -> {
+            if (aiAccess.tier() > 0) openChat();
+            else {
+                Toast.makeText(this, "Unlock a Snake Ai plan to chat.", Toast.LENGTH_SHORT).show();
+                openSnakeAi();
+            }
+        });
+        info.addView(talk, -1, dp(36));
         panel.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         gap(panel, 12, true);
         LinearLayout pad = column();
@@ -648,7 +662,8 @@ public final class MainActivity extends Activity {
                 .setNeutralButton("Credits & videos", (dialog, which) -> openCredits()).show();
     }
     @Override public void onBackPressed() {
-        if (phoneLayer != null) closePhone();
+        if (chatView != null) closeChat();
+        else if (phoneLayer != null) closePhone();
         else if (milestoneLayer != null) closeMilestone();
         else super.onBackPressed();
     }
@@ -712,9 +727,15 @@ public final class MainActivity extends Activity {
             refreshLabels();
         });
         panel.addView(aiToggle, -1, dp(46));
+        gap(panel, 8, false);
+        aiTalk = headerButton("Talk to Snake Ai");
+        aiTalk.setOnClickListener(v -> {
+            if (aiAccess.tier() > 0) { if (aiDialog != null) aiDialog.dismiss(); openChat(); }
+        });
+        panel.addView(aiTalk, -1, dp(46));
         aiDialog = new AlertDialog.Builder(this).setTitle("Snake Ai").setView(scroll)
                 .setPositiveButton("Close", null).create();
-        aiDialog.setOnDismissListener(d -> { aiDialog = null; aiStatus = null; aiToggle = null; });
+        aiDialog.setOnDismissListener(d -> { aiDialog = null; aiStatus = null; aiToggle = null; aiTalk = null; });
         aiDialog.show();
         refreshAiPanel("");
         aiBilling.connect();
@@ -724,16 +745,47 @@ public final class MainActivity extends Activity {
         int tier = aiAccess.tier();
         String status = (tier == 0 ? "No plan unlocked" : AI_NAMES[tier - 1] + " owned")
                 + " · Coins " + aiAccess.coins();
-        if (!aiBilling.configured()) status += "\nCard checkout requires Play products and a verification server.";
+        status += "\nCheckout uses Google Play when products are available.";
         if (message != null && !message.isEmpty()) status += "\n" + message;
         aiStatus.setText(status);
         aiToggle.setText(aiAccess.aiEnabled() ? "Disable Snake Ai" : "Enable Snake Ai");
         aiToggle.setEnabled(tier > 0);
+        if (aiTalk != null) aiTalk.setEnabled(tier > 0);
         for (int i = 0; i < 3; i++) if (aiBuy[i] != null) {
             String price = aiBilling.price(i + 1);
             aiBuy[i].setText(tier >= i + 1 ? "Owned" : price == null ? "Buy with Google Play" : "Buy · " + price);
-            aiBuy[i].setEnabled(tier < i + 1 && aiBilling.configured() && price != null);
+            aiBuy[i].setEnabled(tier < i + 1 && price != null);
         }
+    }
+    private void openChat() {
+        if (chatView != null || aiAccess.tier() == 0) return;
+        pauseForDialog();
+        previousSoftInputMode = getWindow().getAttributes().softInputMode;
+        getWindow().setSoftInputMode((previousSoftInputMode & ~android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        chatView = new SnakeChatView(this, () -> new SnakeChat.Context(game.score, best, aiAccess.tier(), game.boss.active()),
+                this::closeChat);
+        layers.addView(chatView, new FrameLayout.LayoutParams(-1, -1));
+        chatView.requestApplyInsets();
+    }
+    private void closeChat() {
+        if (chatView == null) return;
+        android.view.inputmethod.InputMethodManager ime = (android.view.inputmethod.InputMethodManager)
+                getSystemService(INPUT_METHOD_SERVICE);
+        if (ime != null) ime.hideSoftInputFromWindow(chatView.getWindowToken(), 0);
+        chatView.close();
+        layers.removeView(chatView);
+        chatView = null;
+        getWindow().setSoftInputMode(previousSoftInputMode);
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+    }
+    @Override protected void onActivityResult(int request, int result, Intent data) {
+        super.onActivityResult(request, result, data);
+        if (request == SnakeChatView.VOICE_REQUEST && result == RESULT_OK && chatView != null)
+            chatView.voiceResult(data);
     }
     private void openProfile() {
         pauseForDialog();
@@ -877,6 +929,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onDestroy() {
         if (aiBilling != null) aiBilling.close();
+        if (chatView != null) { chatView.close(); chatView = null; }
         super.onDestroy();
     }
     @Override protected void onPause() {
@@ -904,6 +957,7 @@ public final class MainActivity extends Activity {
         out.putInt("food", s.food);
         out.putInt("score", s.score);
         out.putInt("phase", s.phase);
+        out.putBoolean("chatShowing", chatView != null);
         out.putInt("bossCell", game.boss.cell());
         out.putBoolean("bossPromptSeen", bossPromptSeen);
         out.putBoolean("bossDialogShowing", bossDialog != null && bossDialog.isShowing());

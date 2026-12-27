@@ -18,7 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import javax.net.ssl.HttpsURLConnection;
 
-/** Play handles payment details. Entitlements are granted after server verification. */
+/** Google Play handles checkout and non-consumable purchase restoration. */
 final class SnakeBilling implements PurchasesUpdatedListener {
     interface Listener { void billingChanged(String message); }
     private final Activity activity;
@@ -37,12 +37,12 @@ final class SnakeBilling implements PurchasesUpdatedListener {
                 .enableAutoServiceReconnection().build();
     }
     void listen(Listener l) { listener = l; }
-    boolean configured() { return !BuildConfig.SNAKE_VERIFICATION_URL.isEmpty(); }
+    private boolean hasServer() { return !BuildConfig.SNAKE_VERIFICATION_URL.isEmpty(); }
     private void notifyUi(String message) {
         main.post(() -> { if (!closed && listener != null) listener.billingChanged(message); });
     }
     void connect() {
-        if (!configured() || closed) return;
+        if (closed) return;
         if (client.isReady()) { refresh(); return; }
         if (connecting) return;
         connecting = true;
@@ -74,7 +74,6 @@ final class SnakeBilling implements PurchasesUpdatedListener {
         restore();
     }
     void restore() {
-        if (!configured()) { notifyUi("Card purchases need the Play products and verification server configured."); return; }
         if (!client.isReady()) { connect(); return; }
         client.queryPurchasesAsync(QueryPurchasesParams.newBuilder()
                 .setProductType(BillingClient.ProductType.INAPP).build(), (result, purchases) -> {
@@ -83,18 +82,27 @@ final class SnakeBilling implements PurchasesUpdatedListener {
             else notifyUi("Could not restore Google Play purchases.");
         });
     }
+    private ProductDetails.OneTimePurchaseOfferDetails buyOffer(ProductDetails product) {
+        if (product == null) return null;
+        List<ProductDetails.OneTimePurchaseOfferDetails> offers = product.getOneTimePurchaseOfferDetailsList();
+        ProductDetails.OneTimePurchaseOfferDetails fallback = null;
+        if (offers != null) for (ProductDetails.OneTimePurchaseOfferDetails offer : offers) {
+            if (offer.getRentalDetails() != null || offer.getPreorderDetails() != null) continue;
+            if (offer.getOfferId() == null) return offer;
+            if (fallback == null) fallback = offer;
+        }
+        return fallback != null ? fallback : product.getOneTimePurchaseOfferDetails();
+    }
     String price(int tier) {
-        ProductDetails p = products.get(SnakeEntitlements.PRODUCTS[tier - 1]);
-        if (p == null || p.getOneTimePurchaseOfferDetails() == null) return null;
-        return p.getOneTimePurchaseOfferDetails().getFormattedPrice();
+        ProductDetails.OneTimePurchaseOfferDetails offer = buyOffer(products.get(SnakeEntitlements.PRODUCTS[tier - 1]));
+        return offer == null ? null : offer.getFormattedPrice();
     }
     void buy(int tier) {
-        if (!configured()) { notifyUi("Card purchases need the Play products and verification server configured."); return; }
         ProductDetails p = products.get(SnakeEntitlements.PRODUCTS[tier - 1]);
-        if (!client.isReady() || p == null || p.getOneTimePurchaseOfferDetails() == null) {
+        ProductDetails.OneTimePurchaseOfferDetails offer = buyOffer(p);
+        if (!client.isReady() || offer == null) {
             notifyUi("Google Play product unavailable. Try restoring purchases."); connect(); return;
         }
-        ProductDetails.OneTimePurchaseOfferDetails offer = p.getOneTimePurchaseOfferDetails();
         BillingFlowParams.ProductDetailsParams.Builder item = BillingFlowParams.ProductDetailsParams.newBuilder()
                 .setProductDetails(p);
         if (offer.getOfferToken() != null) item.setOfferToken(offer.getOfferToken());
@@ -113,6 +121,10 @@ final class SnakeBilling implements PurchasesUpdatedListener {
             notifyUi("Purchase could not be completed.");
     }
     private void verifyOwned(List<Purchase> purchases) {
+        if (!hasServer()) {
+            main.post(() -> processPlayOwned(purchases));
+            return;
+        }
         worker.execute(() -> {
             int highest = 0;
             try {
@@ -133,6 +145,53 @@ final class SnakeBilling implements PurchasesUpdatedListener {
                 notifyUi("Verification unavailable. Existing access was kept; try Restore.");
             }
         });
+    }
+    private boolean validPlaySignature(Purchase purchase) {
+        String key = BuildConfig.SNAKE_PLAY_LICENSE_KEY;
+        if (key.isEmpty()) return true; // Purchase came directly from BillingClient.
+        try {
+            byte[] bytes = android.util.Base64.decode(key, android.util.Base64.DEFAULT);
+            java.security.PublicKey publicKey = java.security.KeyFactory.getInstance("RSA")
+                    .generatePublic(new java.security.spec.X509EncodedKeySpec(bytes));
+            java.security.Signature signature = java.security.Signature.getInstance("SHA1withRSA");
+            signature.initVerify(publicKey);
+            signature.update(purchase.getOriginalJson().getBytes(StandardCharsets.UTF_8));
+            return signature.verify(android.util.Base64.decode(purchase.getSignature(), android.util.Base64.DEFAULT));
+        } catch (Exception e) { return false; }
+    }
+    private void processPlayOwned(List<Purchase> purchases) {
+        if (closed) return;
+        int highest = 0;
+        List<Purchase> acknowledge = new ArrayList<>();
+        java.util.HashSet<String> tokens = new java.util.HashSet<>();
+        for (Purchase p : purchases) {
+            if (p.getPurchaseState() != Purchase.PurchaseState.PURCHASED || !validPlaySignature(p)) continue;
+            boolean recognized = false;
+            for (String id : p.getProducts()) {
+                int tier = SnakeEntitlements.productTier(id);
+                if (tier > 0) { highest = Math.max(highest, tier); recognized = true; }
+            }
+            if (recognized && !p.isAcknowledged() && tokens.add(p.getPurchaseToken())) acknowledge.add(p);
+        }
+        final int tier = highest;
+        if (acknowledge.isEmpty()) { finishPlaySync(tier); return; }
+        final int[] remaining = {acknowledge.size()};
+        final boolean[] failed = {false};
+        for (Purchase p : acknowledge) {
+            client.acknowledgePurchase(AcknowledgePurchaseParams.newBuilder()
+                    .setPurchaseToken(p.getPurchaseToken()).build(), result -> main.post(() -> {
+                        if (closed) return;
+                        if (result.getResponseCode() != BillingClient.BillingResponseCode.OK) failed[0] = true;
+                        if (--remaining[0] == 0) {
+                            if (failed[0]) notifyUi("Purchase acknowledgment failed. Try Restore again.");
+                            else finishPlaySync(tier);
+                        }
+                    }));
+        }
+    }
+    private void finishPlaySync(int tier) {
+        access.setVerifiedPaidTier(tier);
+        notifyUi(tier > 0 ? "Google Play access restored." : "");
     }
     private boolean verify(String product, String token) throws Exception {
         URL url = new URL(BuildConfig.SNAKE_VERIFICATION_URL);

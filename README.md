@@ -52,15 +52,29 @@ Codes unlock the corresponding tier on this device. Entering a higher tier inclu
 
 ### Google Play purchases
 
-The app supports non-consumable Google Play one-time products and verifies purchase tokens with the included server. Google Play handles the payment method and checkout. The app does not collect card numbers. The default GitHub debug APK has no verification URL and therefore cannot charge money.
+The app connects to Google Play Billing, loads localized prices from Play, launches Play checkout, acknowledges completed one-time purchases, and restores owned products. Pending purchases do not unlock access. The app never collects card numbers. A Play-installed build and active products are needed for checkout. A GitHub APK alone cannot charge a card.
 
-To enable live checkout
+Set up checkout
 
-1. Set up the app in Play Console and publish a signed build to an appropriate Play testing or production track. Create and activate one-time buy products with IDs `snake_ai_pro`, `snake_ai_premium`, and `snake_ai_ultra`. Set prices and regions in Play Console. The requested amounts are 20, 90, and 129, but SAR and USD are different currencies. Choose the base currency and regional prices there.
-2. Enable the Google Play Developer API and give a service account permission to view orders and manage purchases for this app in Play Console. Configure Application Default Credentials on the server. Keep credentials out of the repository and the APK.
-3. Install `billing-server/requirements.txt` on a server. Run `gunicorn --bind 127.0.0.1:8000 verify:application` from `billing-server` behind an HTTPS reverse proxy. Apply rate limiting and avoid logging request bodies or purchase tokens. The endpoint is `/verify`. It checks the purchase with Google and acknowledges valid purchases. For license-test purchases only, set `SNAKE_ALLOW_TEST_PURCHASES=1` on a test server.
-4. Build the app with `./gradlew :app:assembleRelease -PsnakeVerificationUrl=https://YOUR_HOST/verify` and sign it for Play. For Windows use `gradlew.bat`. Configure signing privately. Test purchases and restoration using Play license testers before production.
+1. Create the app in [Play Console](https://play.google.com/console/) and upload a signed Android App Bundle to a testing or production track. Create and activate one-time buy products with IDs `snake_ai_pro`, `snake_ai_premium`, and `snake_ai_ultra`.
+2. Set the prices and regions in Play Console. The requested amounts are 20, 90, and 129. SAR and USD are different currencies, so choose the base currency and regional prices there.
+3. Install the build through the Play test track and use license testers to check checkout, pending purchases, and restoration. Play displays the actual price and handles payment methods.
+4. For stronger verification, enable the Google Play Developer API and give a service account permission to view orders and manage purchases for this app. Configure Application Default Credentials on a server. Keep credentials out of the repository and APK.
+5. Install `billing-server/requirements.txt` and run `gunicorn --bind 127.0.0.1:8000 verify:application` from `billing-server` behind an HTTPS reverse proxy. Rate-limit requests and avoid logging tokens. The endpoint is `/verify`. Set `SNAKE_ALLOW_TEST_PURCHASES=1` only on a test server.
+6. Build the app with `./gradlew :app:bundleRelease -PsnakeVerificationUrl=https://YOUR_HOST/verify` and sign the bundle privately for Play. On Windows use `gradlew.bat`. Without a server URL, the app uses BillingClient purchase results and acknowledges locally. You can additionally set `-PsnakePlayLicenseKey=YOUR_PLAY_PUBLIC_KEY` for client-side receipt signature checks. Server verification is recommended for production.
 
-Purchased plans are restored by Google Play and verified on reconnect. An already verified tier remains available offline until the next successful ownership sync. For a commercial rollout, add account-bound server entitlements and server-side coin accounting if you need cross-device balances or stronger protection against clock changes and modified APKs.
+Purchased plans are restored by Google Play. An already verified tier remains available offline until the next successful ownership sync. For commercial use, add account-bound server entitlements and server-side coin accounting for cross-device balances and stronger protection against modified APKs. The public unlock codes also allow free access.
 
-References [Play Billing integration](https://developer.android.com/google/play/billing/integrate) and [one-time purchase verification](https://developer.android.com/google/play/billing/lifecycle/one-time).
+References [Play Billing integration](https://developer.android.com/google/play/billing/integrate) and [purchase security](https://developer.android.com/google/play/billing/security).
+
+## Talk to Snake Ai
+
+After unlocking a plan, tap **Talk to Snake Ai** on the main screen. Type a message or use **Voice input** if the device has a speech service. **Read aloud** uses the device's text-to-speech service. Chat history is stored on the device and can be cleared in the chat screen.
+
+The default build uses offline, built-in replies about Snake gameplay and plans. For open-ended AI conversation, deploy the optional chat server and build with an HTTPS URL. Online chat is opt-in inside the app. Enabling it sends the next message and up to seven recent messages to the configured server and its AI provider.
+
+1. Install `chat-server/requirements.txt` on a server. Set `OPENAI_API_KEY`, `SNAKE_CHAT_MODEL` to a model available to your API project, and `SNAKE_CHAT_RATE_SECRET` to a random server-only secret. API usage is billed separately.
+2. Run `gunicorn --bind 127.0.0.1:8001 chat:application` from `chat-server` behind HTTPS. Set `SNAKE_CHAT_RATE_DB` to a writable persistent SQLite path. Configure the trusted proxy so `REMOTE_ADDR` is the actual client address. Apply additional proxy rate limits and spending limits for public deployments. The server limits requests per minute and globally per day.
+3. Build with `-PsnakeChatUrl=https://YOUR_HOST/chat`. Never put API keys in the app. Test with a private deployment before publishing.
+
+References [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart) and [API key guidance](https://developers.openai.com/api/docs/guides/api-keys).

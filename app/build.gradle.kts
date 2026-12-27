@@ -15,8 +15,14 @@ android {
         val verificationUrl = providers.gradleProperty("snakeVerificationUrl").orElse("").get()
         require(verificationUrl.isEmpty() || verificationUrl.matches(Regex("https://[A-Za-z0-9./_:-]+")))
         buildConfigField("String", "SNAKE_VERIFICATION_URL", 34.toChar() + verificationUrl + 34.toChar())
-        versionCode = 5
-        versionName = "1.4"
+        val playKey = providers.gradleProperty("snakePlayLicenseKey").orElse("").get()
+        require(playKey.matches(Regex("[A-Za-z0-9+/=]*")))
+        buildConfigField("String", "SNAKE_PLAY_LICENSE_KEY", 34.toChar() + playKey + 34.toChar())
+        val chatUrl = providers.gradleProperty("snakeChatUrl").orElse("").get()
+        require(chatUrl.isEmpty() || chatUrl.matches(Regex("https://[A-Za-z0-9./_:-]+")))
+        buildConfigField("String", "SNAKE_CHAT_URL", 34.toChar() + chatUrl + 34.toChar())
+        versionCode = 6
+        versionName = "1.5"
 
     }
 

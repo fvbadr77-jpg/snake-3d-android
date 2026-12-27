@@ -25,3 +25,6 @@ local.properties
 __pycache__/
 *.pyc
 .venv/
+
+*.sqlite3
+*.sqlite3-*
