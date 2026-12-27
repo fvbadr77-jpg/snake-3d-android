@@ -8,6 +8,8 @@ Tap **Play game**, then swipe on the board or use the arrow buttons. Collect app
 
 The opening animation shows the snake collecting an apple. Tap **Skip intro** to go straight to the game. You can replay it from the console.
 
+At score 10, the Snake boss offers a choice. Apologize to continue normally, or choose the other response to enter faster boss mode. A moving boss patrols the edge of the board. This also works in the handset games.
+
 ## Player and console
 
 **Profile** saves a player name and username on the device. The username accepts 3–20 letters, numbers, or underscores. No account or network connection is required.

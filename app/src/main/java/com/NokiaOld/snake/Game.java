@@ -15,6 +15,7 @@ final class Game {
     private final ArrayList<Integer> body = new ArrayList<>();
     private final ArrayDeque<Integer> turns = new ArrayDeque<>();
     int direction, food, score, phase;
+    final BossHazard boss = new BossHazard(SIZE, SIZE);
 
     Game() { this(new Random()); }
     Game(Random random) {
@@ -27,6 +28,7 @@ final class Game {
     static int z(int cell) { return cell / SIZE; }
 
     void reset() {
+        boss.reset();
         body.clear();
         for (int i = 0; i < 4; i++) body.add(cell(5 - i, 6));
         turns.clear();
@@ -63,6 +65,7 @@ final class Game {
             return;
         }
         int next = cell(nx, nz);
+        if (next == boss.cell()) { phase = OVER; return; }
         boolean grow = next == food;
         int occupied = body.size() - (grow ? 0 : 1);
         for (int i = 0; i < occupied; i++) {
@@ -72,23 +75,28 @@ final class Game {
         if (!grow) body.remove(body.size() - 1);
         else {
             score += 10;
-            if (body.size() == SIZE * SIZE) { food = -1; phase = WON; }
+            if (body.size() == SIZE * SIZE - (boss.active() ? 1 : 0)) { food = -1; phase = WON; }
             else placeFood();
         }
+        if (phase == RUNNING) boss.advance(c -> c == food || body.contains(c));
     }
 
     private void placeFood() {
         ArrayList<Integer> free = new ArrayList<>();
-        for (int i = 0; i < SIZE * SIZE; i++) if (!body.contains(i)) free.add(i);
+        for (int i = 0; i < SIZE * SIZE; i++) if (!body.contains(i) && i != boss.cell()) free.add(i);
         food = free.get(random.nextInt(free.size()));
     }
 
-    int intervalMillis() { return Math.max(90, 190 - (score / 10) * 6); }
+    void enableBoss() { boss.enable(c -> c == food || body.contains(c)); }
+    int intervalMillis() {
+        int normal = Math.max(90, 190 - (score / 10) * 6);
+        return boss.active() ? Math.max(55, normal * 2 / 3) : normal;
+    }
 
     Snapshot snapshot() {
         int[] cells = new int[body.size()];
         for (int i = 0; i < cells.length; i++) cells[i] = body.get(i);
-        return new Snapshot(cells, direction, food, score, phase);
+        return new Snapshot(cells, direction, food, score, phase, boss.cell());
     }
 
     void restore(int[] cells, int dir, int savedFood, int savedScore, int savedPhase) {
@@ -98,6 +106,7 @@ final class Game {
         body.clear();
         for (int c : cells) body.add(c);
         turns.clear();
+        boss.reset();
         direction = dir;
         food = savedFood;
         score = savedScore;
@@ -106,8 +115,9 @@ final class Game {
 
     static final class Snapshot {
         final int[] cells;
-        final int direction, food, score, phase;
-        Snapshot(int[] cells, int direction, int food, int score, int phase) {
+        final int direction, food, score, phase, bossCell;
+        Snapshot(int[] cells, int direction, int food, int score, int phase, int bossCell) {
+            this.bossCell = bossCell;
             this.cells = cells;
             this.direction = direction;
             this.food = food;

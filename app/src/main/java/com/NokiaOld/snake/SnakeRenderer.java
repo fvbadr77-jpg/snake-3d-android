@@ -130,6 +130,7 @@ final class SnakeRenderer implements GLSurfaceView.Renderer {
             float t = f.duration <= 0 ? 1f : Math.min(1f,
                     (SystemClock.uptimeMillis() - f.start) / (float) f.duration);
             drawFood(f.current.food);
+            if (f.current.bossCell >= 0) drawBoss(f.current.bossCell);
             for (int i = f.current.cells.length - 1; i >= 0; i--) {
                 int now = f.current.cells[i];
                 int before = f.previous.cells[Math.min(i, f.previous.cells.length - 1)];
@@ -173,6 +174,17 @@ final class SnakeRenderer implements GLSurfaceView.Renderer {
         draw(sphere, x, 0.43f + bob, z, 0.74f, 0.72f, 0.74f, 0xFF426D);
         draw(rounded, x, 0.81f + bob, z, 0.10f, 0.22f, 0.10f, 0x8D4F42);
         draw(sphere, x + 0.16f, 0.89f + bob, z, 0.30f, 0.13f, 0.17f, 0x93F45A);
+    }
+
+    private void drawBoss(int cell) {
+        float x = Game.x(cell) - 5.5f, z = Game.z(cell) - 5.5f;
+        draw(sphere, x, 0.015f, z, 0.95f, 0.035f, 0.95f, 0xE94358);
+        draw(rounded, x, 0.48f, z, 0.90f, 0.90f, 0.90f, 0xD82D49);
+        for (int side = -1; side <= 1; side += 2) {
+            draw(rounded, x + side * 0.29f, 0.98f, z, 0.19f, 0.34f, 0.19f, 0xFFB14B);
+            draw(sphere, x + side * 0.22f, 0.66f, z + 0.42f, 0.25f, 0.25f, 0.20f, 0xFFF0D5);
+            draw(sphere, x + side * 0.22f, 0.66f, z + 0.50f, 0.11f, 0.14f, 0.10f, 0x281B31);
+        }
     }
 
     private void drawHead(float x, float z, int direction) {

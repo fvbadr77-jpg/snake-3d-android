@@ -104,6 +104,13 @@ final class PhoneArt {
             for (int y = 1; y < PhoneGame.HEIGHT; y++)
                 rect(c, ox, oy + y * unit, ox + unit * PhoneGame.WIDTH, oy + y * unit + 0.45f, 0xFF29415F);
         }
+        if (game.boss.active()) {
+            float x = ox + PhoneGame.x(game.boss.cell()) * unit;
+            float y = oy + PhoneGame.y(game.boss.cell()) * unit;
+            rect(c, x, y, x + unit, y + unit, modern ? 0xFFDE3654 : ink);
+            label(c, "X", x + unit / 2, y + unit * .84f, unit * .75f,
+                    modern ? 0xFFFFFFFF : 0xFF9BB275, true);
+        }
         int[] body = game.cells();
         for (int i = body.length - 1; i >= 0; i--) {
             float x = ox + PhoneGame.x(body[i]) * unit, y = oy + PhoneGame.y(body[i]) * unit;

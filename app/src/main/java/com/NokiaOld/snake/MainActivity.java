@@ -60,11 +60,23 @@ public final class MainActivity extends Activity {
     private LinearLayout phoneLayer;
     private TextView phoneStatus, phoneAction;
     private boolean phoneModern;
+    private boolean bossPromptSeen, phoneBossPromptSeen, bossPromptPhone;
+    private AlertDialog bossDialog;
 
     private final Runnable phoneStep = new Runnable() {
         @Override public void run() {
             if (!resumed || phoneGame == null || phoneGame.phase != Game.RUNNING) return;
+            int beforeScore = phoneGame.score;
             phoneGame.tick();
+            if (!phoneBossPromptSeen && beforeScore < 10 && phoneGame.score >= 10
+                    && phoneGame.phase == Game.RUNNING) {
+                phoneBossPromptSeen = true;
+                phoneGame.phase = Game.PAUSED;
+                phoneView.invalidate();
+                refreshPhone();
+                showBossPrompt(true);
+                return;
+            }
             phoneView.invalidate();
             refreshPhone();
             schedulePhone();
@@ -101,6 +113,15 @@ public final class MainActivity extends Activity {
                 best = game.score;
                 prefs.edit().putInt("best", best).apply();
             }
+            if (!bossPromptSeen && before.score < 10 && after.score >= 10
+                    && after.phase == Game.RUNNING) {
+                bossPromptSeen = true;
+                game.phase = Game.PAUSED;
+                snap();
+                refreshLabels();
+                showBossPrompt(false);
+                return;
+            }
             if (!milestoneSeen && before.score < 60 && after.score >= 60
                     && after.phase == Game.RUNNING) {
                 milestoneSeen = true;
@@ -132,6 +153,8 @@ public final class MainActivity extends Activity {
         if (state != null) {
             game.restore(state.getIntArray("cells"), state.getInt("dir"), state.getInt("food", -1),
                     state.getInt("score"), state.getInt("phase"));
+            game.boss.restore(state.getInt("bossCell", -1));
+            bossPromptSeen = state.getBoolean("bossPromptSeen", game.score >= 10);
             milestoneSeen = state.getBoolean("milestoneSeen", game.score >= 60);
             milestonePreview = state.getBoolean("milestonePreview", false);
             resumeAfterMilestone = state.getBoolean("resumeAfterMilestone", false);
@@ -145,6 +168,9 @@ public final class MainActivity extends Activity {
             if (state.getBoolean("phoneShowing", false)) openPhone(state.getBoolean("phoneModern"), state);
         } else if (state != null && state.getBoolean("phoneShowing", false)) {
             openPhone(state.getBoolean("phoneModern"), state);
+        }
+        if (state != null && state.getBoolean("bossDialogShowing", false)) {
+            showBossPrompt(state.getBoolean("bossPromptPhone", false));
         }
     }
 
@@ -226,6 +252,7 @@ public final class MainActivity extends Activity {
             if (intro != null) endIntro();
             game.reset();
             milestoneSeen = false;
+            bossPromptSeen = false;
             handler.removeCallbacks(step);
             log.event("Game reset");
             snap();
@@ -295,7 +322,10 @@ public final class MainActivity extends Activity {
         action.setOnClickListener(v -> {
             if (intro != null) { endIntro(); return; }
             handler.removeCallbacks(step);
-            if (game.phase == Game.OVER || game.phase == Game.WON) milestoneSeen = false;
+            if (game.phase == Game.OVER || game.phase == Game.WON) {
+                milestoneSeen = false;
+                bossPromptSeen = false;
+            }
             game.toggle();
             log.event(game.phase == Game.RUNNING ? "Game started or resumed" : "Game paused");
             snap();
@@ -351,7 +381,7 @@ public final class MainActivity extends Activity {
         }
         instruction.setText("Swipe or use the arrows to steer.");
         switch (game.phase) {
-            case Game.RUNNING: statusText.setText("Playing"); action.setText("Pause"); break;
+            case Game.RUNNING: statusText.setText(game.boss.active() ? "Hard · Boss mode" : "Playing"); action.setText("Pause"); break;
             case Game.PAUSED: statusText.setText("Paused"); action.setText("Resume"); break;
             case Game.OVER: statusText.setText("Game over"); action.setText("Play again"); break;
             case Game.WON: statusText.setText("You won!"); action.setText("Play again"); break;
@@ -361,6 +391,50 @@ public final class MainActivity extends Activity {
     private void snap() {
         Game.Snapshot s = game.snapshot();
         renderer.show(s, s, 0);
+    }
+    private void showBossPrompt(boolean phone) {
+        if (bossDialog != null && bossDialog.isShowing()) return;
+        bossPromptPhone = phone;
+        LinearLayout content = column();
+        content.setPadding(dp(20), dp(20), dp(20), dp(18));
+        TextView caption = text("SCORE 10 · SNAKE BOSS", 12, 0xFFFF6680, true);
+        content.addView(caption);
+        gap(content, 10, false);
+        TextView message = text("WHAT THE FUCK YOU THINK YOUR FUCKING DOING?", 23, WHITE, true);
+        content.addView(message);
+        gap(content, 18, false);
+        TextView sorry = text("Yes Im sorry", 16, BG, true);
+        sorry.setGravity(Gravity.CENTER);
+        clickable(sorry, LIME, 14, 0);
+        content.addView(sorry, -1, dp(48));
+        gap(content, 8, false);
+        TextView defy = text("FUCK YOU IDGAF GET A JOB YOU MOTHERFUCKER", 15, WHITE, true);
+        defy.setGravity(Gravity.CENTER);
+        defy.setPadding(dp(8), dp(8), dp(8), dp(8));
+        clickable(defy, 0xFF9D2945, 14, 0);
+        content.addView(defy, -1, -2);
+        bossDialog = new AlertDialog.Builder(this).setView(content).setCancelable(false).create();
+        sorry.setOnClickListener(v -> finishBossPrompt(false));
+        defy.setOnClickListener(v -> finishBossPrompt(true));
+        bossDialog.show();
+    }
+    private void finishBossPrompt(boolean hard) {
+        if (bossDialog != null) bossDialog.dismiss();
+        bossDialog = null;
+        if (bossPromptPhone && phoneGame != null) {
+            if (hard) phoneGame.enableBoss();
+            phoneGame.phase = resumed ? Game.RUNNING : Game.PAUSED;
+            phoneView.invalidate();
+            refreshPhone();
+            schedulePhone();
+        } else {
+            if (hard) game.enableBoss();
+            game.phase = resumed ? Game.RUNNING : Game.PAUSED;
+            snap();
+            refreshLabels();
+            schedule();
+        }
+        log.event(hard ? "Boss mode started" : "Boss challenge dismissed");
     }
     private void showMilestone() {
         if (milestoneLayer != null) return;
@@ -458,9 +532,12 @@ public final class MainActivity extends Activity {
         if (phoneArt == null) phoneArt = new PhoneArt(this);
         phoneModern = modern;
         phoneGame = new PhoneGame();
+        phoneBossPromptSeen = false;
         if (saved != null) {
             phoneGame.restore(saved.getIntArray("phoneCells"), saved.getInt("phoneDir"),
                     saved.getInt("phoneFood", -1), saved.getInt("phoneScore"), saved.getInt("phonePhase"));
+            phoneGame.boss.restore(saved.getInt("phoneBossCell", -1));
+            phoneBossPromptSeen = saved.getBoolean("phoneBossPromptSeen", phoneGame.score >= 10);
         }
         if (milestoneLayer != null) milestoneLayer.setVisibility(View.GONE);
         else {
@@ -497,13 +574,14 @@ public final class MainActivity extends Activity {
         clickable(phoneAction, LIME, 14, 0);
         phoneAction.setTextColor(BG);
         phoneAction.setOnClickListener(v -> {
+            if (phoneGame.phase == Game.OVER || phoneGame.phase == Game.WON) phoneBossPromptSeen = false;
             phoneGame.toggle(); phoneView.invalidate(); refreshPhone(); schedulePhone();
         });
         actions.addView(phoneAction, -1, dp(44));
         gap(actions, 6, false);
         TextView reset = headerButton("Restart");
         reset.setOnClickListener(v -> {
-            phoneGame.reset(); phoneGame.toggle(); phoneView.invalidate(); refreshPhone(); schedulePhone();
+            phoneBossPromptSeen = false; phoneGame.reset(); phoneGame.toggle(); phoneView.invalidate(); refreshPhone(); schedulePhone();
         });
         actions.addView(reset, -1, dp(42));
         controls.addView(actions, new LinearLayout.LayoutParams(0, -2, 1));
@@ -521,7 +599,7 @@ public final class MainActivity extends Activity {
     }
     private void refreshPhone() {
         if (phoneGame == null) return;
-        String state = phoneGame.phase == Game.RUNNING ? "Playing"
+        String state = phoneGame.phase == Game.RUNNING ? (phoneGame.boss.active() ? "Hard · Boss mode" : "Playing")
                 : phoneGame.phase == Game.PAUSED ? "Paused"
                 : phoneGame.phase == Game.READY ? "Ready" : phoneGame.phase == Game.WON ? "You won" : "Game over";
         phoneStatus.setText(state + " · Score " + phoneGame.score);
@@ -724,12 +802,18 @@ public final class MainActivity extends Activity {
         out.putInt("food", s.food);
         out.putInt("score", s.score);
         out.putInt("phase", s.phase);
+        out.putInt("bossCell", game.boss.cell());
+        out.putBoolean("bossPromptSeen", bossPromptSeen);
+        out.putBoolean("bossDialogShowing", bossDialog != null && bossDialog.isShowing());
+        out.putBoolean("bossPromptPhone", bossPromptPhone);
         out.putBoolean("milestoneSeen", milestoneSeen);
         out.putBoolean("milestoneShowing", milestoneLayer != null);
         out.putBoolean("milestonePreview", milestonePreview);
         out.putBoolean("resumeAfterMilestone", resumeAfterMilestone);
         out.putBoolean("phoneShowing", phoneLayer != null);
         if (phoneGame != null) {
+            out.putInt("phoneBossCell", phoneGame.boss.cell());
+            out.putBoolean("phoneBossPromptSeen", phoneBossPromptSeen);
             out.putBoolean("phoneModern", phoneModern);
             out.putIntArray("phoneCells", phoneGame.cells());
             out.putInt("phoneDir", phoneGame.direction);
