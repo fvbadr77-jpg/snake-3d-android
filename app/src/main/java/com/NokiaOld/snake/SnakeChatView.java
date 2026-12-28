@@ -31,18 +31,20 @@ final class SnakeChatView extends LinearLayout {
     private final Activity activity;
     private final SnakeChatStore store;
     private final SnakeChatClient client = new SnakeChatClient();
+    private final SnakeLocalModel local;
     private final Supplier<SnakeChat.Context> context;
     private final ScrollView scroll;
     private final LinearLayout messages;
     private final EditText input;
-    private final TextView mode, send, clear;
+    private final TextView mode, send, clear, modelButton;
     private TextToSpeech speech;
-    private boolean speechReady, pending, closed;
+    private boolean speechReady, pending, downloading, closed;
 
     SnakeChatView(Activity activity, Supplier<SnakeChat.Context> context, Runnable back) {
         super(activity);
         this.activity = activity; this.context = context;
         store = new SnakeChatStore(activity);
+        local = new SnakeLocalModel(activity);
         setOrientation(VERTICAL);
         setBackgroundColor(BG);
         setClickable(true);
@@ -86,6 +88,9 @@ final class SnakeChatView extends LinearLayout {
         });
         options.addView(read, -2, dp(40));
         addView(options, -1, -2);
+        modelButton = button("", LIME, BG);
+        modelButton.setOnClickListener(v -> manageModel());
+        addView(modelButton, -1, dp(42));
         updateMode();
 
         scroll = new ScrollView(activity);
@@ -142,8 +147,10 @@ final class SnakeChatView extends LinearLayout {
             store.add("assistant", "Hey! I’m Snake Ai. Ask me about the game, or type a message to start.", "hello");
     }
     private void updateMode() {
-        mode.setText(store.online() && SnakeChatClient.available() ? "Online chat · change" : "Offline game chat");
+        mode.setText(store.online() && SnakeChatClient.available() ? "Online chat · change"
+                : local.installed() ? "On-device AI" : "Offline game tips");
         mode.setContentDescription("Chat mode settings");
+        if (!downloading) modelButton.setText(local.installed() ? "Manage on-device AI" : "Install on-device AI · 491 MB");
     }
     private void changeMode() {
         if (pending) return;
@@ -151,8 +158,9 @@ final class SnakeChatView extends LinearLayout {
             store.setOnline(false); updateMode(); return;
         }
         if (!SnakeChatClient.available()) {
-            new AlertDialog.Builder(activity).setTitle("Offline game chat")
-                    .setMessage("This build uses built-in Snake replies. Online conversation requires a configured chat server.")
+            new AlertDialog.Builder(activity).setTitle(local.installed() ? "On-device AI" : "Offline game tips")
+                    .setMessage(local.installed() ? "The AI model runs on this device. Your chat stays here."
+                            : "Install the on-device AI model for generated conversation. Until then, built-in Snake tips are available.")
                     .setPositiveButton("OK", null).show();
             return;
         }
@@ -160,6 +168,38 @@ final class SnakeChatView extends LinearLayout {
                 .setMessage("Your next messages and up to seven recent chat messages will be sent to the configured server and its AI provider. You can switch back to offline anytime.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Enable", (d, w) -> {
                     store.setOnline(true); updateMode();
+                }).show();
+    }
+    private void manageModel() {
+        if (pending) return;
+        if (downloading) { local.cancel(); modelButton.setText("Canceling download…"); return; }
+        if (local.installed()) {
+            new AlertDialog.Builder(activity).setTitle("On-device AI")
+                    .setMessage("Qwen2.5 0.5B runs on this device. Remove its 491 MB model file?")
+                    .setNegativeButton("Keep", null).setPositiveButton("Remove", (d, w) -> {
+                        downloading = true; modelButton.setEnabled(false); modelButton.setText("Removing model…");
+                        local.remove(error -> {
+                            downloading = false; modelButton.setEnabled(true); updateMode();
+                            if (error != null) Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
+                        });
+                    }).show();
+            return;
+        }
+        if (!local.supported()) {
+            new AlertDialog.Builder(activity).setTitle("Model unavailable")
+                    .setMessage("On-device AI needs a supported 64-bit or ARM device and at least 1.5 GB of RAM.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
+        new AlertDialog.Builder(activity).setTitle("Install on-device AI?")
+                .setMessage("Download the Qwen2.5 0.5B model from Hugging Face. It uses 491 MB of data and storage. Wi-Fi is recommended. After installation, replies run on this device.")
+                .setNegativeButton("Cancel", null).setPositiveButton("Download", (d, w) -> {
+                    downloading = true; modelButton.setText("Downloading · 0% · tap to cancel");
+                    local.download(percent -> modelButton.setText("Downloading · " + percent + "% · tap to cancel"), error -> {
+                        downloading = false; updateMode();
+                        if (error != null) Toast.makeText(activity, error, Toast.LENGTH_LONG).show();
+                        else Toast.makeText(activity, "On-device AI is ready.", Toast.LENGTH_LONG).show();
+                    });
                 }).show();
     }
     private void render() {
@@ -190,6 +230,18 @@ final class SnakeChatView extends LinearLayout {
                 pending = false;
                 if (reply == null) {
                     Toast.makeText(activity, "Online chat unavailable. Using an offline reply.", Toast.LENGTH_LONG).show();
+                    offline(text);
+                } else {
+                    store.add("assistant", reply, null); render(); speak(reply);
+                }
+            });
+        } else if (local.installed()) {
+            pending = true; render();
+            local.generate(store.recent(), reply -> {
+                if (closed) return;
+                pending = false;
+                if (reply == null || reply.isEmpty()) {
+                    Toast.makeText(activity, "Local AI could not reply. Using a game tip.", Toast.LENGTH_LONG).show();
                     offline(text);
                 } else {
                     store.add("assistant", reply, null); render(); speak(reply);
@@ -232,7 +284,7 @@ final class SnakeChatView extends LinearLayout {
             speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "snake-reply");
     }
     void close() {
-        closed = true; client.close();
+        closed = true; client.close(); local.close();
         if (speech != null) { speech.stop(); speech.shutdown(); speech = null; }
     }
 }

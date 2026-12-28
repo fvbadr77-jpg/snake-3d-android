@@ -71,10 +71,24 @@ References [Play Billing integration](https://developer.android.com/google/play/
 
 After unlocking a plan, tap **Talk to Snake Ai** on the main screen. Type a message or use **Voice input** if the device has a speech service. **Read aloud** uses the device's text-to-speech service. Chat history is stored on the device and can be cleared in the chat screen.
 
-The default build uses offline, built-in replies about Snake gameplay and plans. For open-ended AI conversation, deploy the optional chat server and build with an HTTPS URL. Online chat is opt-in inside the app. Enabling it sends the next message and up to seven recent messages to the configured server and its AI provider.
+Tap **Install on-device AI** in chat to download the Qwen2.5 0.5B Instruct Q4_K_M model. The download is 491 MB and needs about 550 MB of free storage. It is optional and verified with a pinned SHA-256 checksum. Once installed, the model generates replies on the phone without an API key or internet connection. Supported devices need at least 1.5 GB RAM and an included ABI. The small model can make mistakes and may be slow on older phones. Built-in Snake tips remain available before installation.
+
+The model is [Qwen2.5-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF), under Apache 2.0. The inference library uses [llama.cpp](https://github.com/ggml-org/llama.cpp), under MIT. License files are included in the app's assets. The model weights are downloaded from the pinned upstream revision and are not included in the APK.
+
+For optional hosted conversation, deploy the chat server and build with an HTTPS URL. Online chat is opt-in inside the app. Enabling it sends the next message and up to seven recent messages to the configured server and its AI provider.
 
 1. Install `chat-server/requirements.txt` on a server. Set `OPENAI_API_KEY`, `SNAKE_CHAT_MODEL` to a model available to your API project, and `SNAKE_CHAT_RATE_SECRET` to a random server-only secret. API usage is billed separately.
 2. Run `gunicorn --bind 127.0.0.1:8001 chat:application` from `chat-server` behind HTTPS. Set `SNAKE_CHAT_RATE_DB` to a writable persistent SQLite path. Configure the trusted proxy so `REMOTE_ADDR` is the actual client address. Apply additional proxy rate limits and spending limits for public deployments. The server limits requests per minute and globally per day.
 3. Build with `-PsnakeChatUrl=https://YOUR_HOST/chat`. Never put API keys in the app. Test with a private deployment before publishing.
 
 References [OpenAI API quickstart](https://developers.openai.com/api/docs/quickstart) and [API key guidance](https://developers.openai.com/api/docs/guides/api-keys).
+
+## Native inference build
+
+Prebuilt native libraries for arm64-v8a, armeabi-v7a, and x86_64 are included in `app/src/main/jniLibs`, so normal Android Studio builds do not need an NDK. To rebuild them, install Android NDK r27c, CMake, Ninja, and Git, then run the following on Windows.
+
+```powershell
+.\native-ai\build.ps1 -NdkPath C:\path\to\android-ndk-r27c -WorkDir C:\path\to\build-cache
+```
+
+The script checks out the pinned llama.cpp revision. The JNI wrapper lives in `native-ai/snake_llm.cpp`.
