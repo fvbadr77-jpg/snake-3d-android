@@ -16,6 +16,14 @@ At score 10, the Snake boss offers a choice. Apologize to continue normally, or 
 
 **Console** displays recent session events. Turn on **Debug logging** for movement and tick details. The log is held in memory and does not include profile names.
 
+## Login and terminal
+
+Open **Login / Terminal** from the main screen. Create a local account with a username and a password of at least 8 characters, then sign in. Accounts and sign-in state are stored on this device. Passwords are salted and hashed. Clearing app data removes local accounts.
+
+To open the owner terminal, sign in with username `owner` and code `TERMINAL222HR`. Type `help` to see the available game commands. The terminal provides game status, scores, memory information, logs, debug logging, and update checks. It does not execute operating-system commands.
+
+The owner code is public in the source and can be recovered from the APK. It only unlocks local game features and must not be used to protect online accounts or sensitive data. Server-backed authentication would require a separate deployed service.
+
 ## Debug release updates
 
 Snake checks public GitHub releases for a newer published debug APK when the app opens, at most once every six hours. The alert opens the matching GitHub release page only if you choose **View download**. Choose **Later** to dismiss it for 24 hours. You can also use **Console → Check for Snake updates** to check immediately. Snake never installs updates automatically or deletes files to make room. Internet access is needed to check GitHub.

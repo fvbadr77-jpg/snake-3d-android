@@ -63,6 +63,8 @@ public final class MainActivity extends Activity {
     private SnakeEntitlements aiAccess;
     private SnakeBilling aiBilling;
     private SnakeChatView chatView;
+    private SnakeAccounts accounts;
+    private SnakeTerminalView terminalView;
     private SnakeUpdates.Release pendingUpdate;
     private AlertDialog updateDialog;
     private boolean updateChecking, manualUpdateCheck;
@@ -72,7 +74,7 @@ public final class MainActivity extends Activity {
         @Override public void run() {
             if (!resumed || pendingUpdate == null) return;
             if (!hasWindowFocus() || intro != null || game.phase == Game.RUNNING
-                    || phoneLayer != null || milestoneLayer != null || chatView != null
+                    || phoneLayer != null || milestoneLayer != null || chatView != null || terminalView != null
                     || aiDialog != null || bossDialog != null || updateDialog != null) {
                 handler.postDelayed(this, 4000);
                 return;
@@ -192,6 +194,7 @@ public final class MainActivity extends Activity {
         getWindow().getDecorView().setSystemUiVisibility(0);
         if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
         prefs = getSharedPreferences("snake", MODE_PRIVATE);
+        accounts = new SnakeAccounts(this);
         aiAccess = new SnakeEntitlements(this);
         aiBilling = new SnakeBilling(this, aiAccess);
         aiBilling.listen(message -> {
@@ -220,6 +223,7 @@ public final class MainActivity extends Activity {
             openPhone(state.getBoolean("phoneModern"), state);
         }
         if (state != null && state.getBoolean("chatShowing", false) && aiAccess.tier() > 0) openChat();
+        if (state != null && state.getBoolean("terminalShowing", false) && chatView == null) openTerminal();
         if (state != null && state.getBoolean("bossDialogShowing", false)) {
             showBossPrompt(state.getBoolean("bossPromptPhone", false));
         }
@@ -402,6 +406,10 @@ public final class MainActivity extends Activity {
             }
         });
         info.addView(talk, -1, dp(36));
+        gap(info, 5, false);
+        TextView terminal = headerButton("Login / Terminal");
+        terminal.setOnClickListener(v -> openTerminal());
+        info.addView(terminal, -1, dp(36));
         panel.addView(info, new LinearLayout.LayoutParams(0, -2, 1));
         gap(panel, 12, true);
         LinearLayout pad = column();
@@ -435,7 +443,10 @@ public final class MainActivity extends Activity {
     }
 
     private void refreshLabels() {
-        playerText.setText(prefs.getString("name", "Guest") + " · @" + prefs.getString("username", "guest"));
+        String account = accounts.current();
+        playerText.setText(account.isEmpty()
+                ? prefs.getString("name", "Guest") + " · @" + prefs.getString("username", "guest")
+                : "Signed in · @" + account);
         scoreText.setText(String.valueOf(game.score));
         bestText.setText(String.valueOf(best));
         if (intro != null) {
@@ -696,7 +707,8 @@ public final class MainActivity extends Activity {
                 .setNeutralButton("Credits & videos", (dialog, which) -> openCredits()).show();
     }
     @Override public void onBackPressed() {
-        if (chatView != null) closeChat();
+        if (terminalView != null) closeTerminal();
+        else if (chatView != null) closeChat();
         else if (phoneLayer != null) closePhone();
         else if (milestoneLayer != null) closeMilestone();
         else super.onBackPressed();
@@ -790,6 +802,68 @@ public final class MainActivity extends Activity {
             aiBuy[i].setText(tier >= i + 1 ? "Owned" : price == null ? "Buy with Google Play" : "Buy · " + price);
             aiBuy[i].setEnabled(tier < i + 1 && price != null);
         }
+    }
+    private void openTerminal() {
+        if (terminalView != null || chatView != null) return;
+        pauseForDialog();
+        previousSoftInputMode = getWindow().getAttributes().softInputMode;
+        getWindow().setSoftInputMode((previousSoftInputMode & ~android.view.WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST)
+                | android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
+        terminalView = new SnakeTerminalView(this, accounts, new SnakeTerminalView.Host() {
+            @Override public String command(String command) { return terminalCommand(command); }
+            @Override public void closeTerminal() { MainActivity.this.closeTerminal(); }
+            @Override public void checkUpdates() {
+                closeTerminal();
+                checkForUpdates(true);
+            }
+            @Override public void accountChanged() {
+                log.event("Local account session changed");
+                refreshLabels();
+            }
+        });
+        layers.addView(terminalView, new FrameLayout.LayoutParams(-1, -1));
+        terminalView.requestApplyInsets();
+    }
+    private String terminalCommand(String command) {
+        if (!SnakeAccounts.owner(accounts.current())) return "Owner sign-in required.";
+        switch (command) {
+            case "status":
+                String[] phases = {"Ready", "Playing", "Paused", "Game over", "Won"};
+                return "Game " + (game.phase >= 0 && game.phase < phases.length ? phases[game.phase] : "Unknown")
+                        + " | Snake Ai " + (aiAccess.aiEnabled() ? "on" : "off")
+                        + " | Boss " + (game.boss.active() ? "on" : "off");
+            case "score": return "Score " + game.score + " | Best " + best;
+            case "version": return "Snake " + BuildConfig.VERSION_NAME + " (build " + BuildConfig.VERSION_CODE + ")";
+            case "memory":
+                android.app.ActivityManager am = (android.app.ActivityManager) getSystemService(ACTIVITY_SERVICE);
+                if (am == null) return "Memory information unavailable.";
+                android.app.ActivityManager.MemoryInfo info = new android.app.ActivityManager.MemoryInfo();
+                am.getMemoryInfo(info);
+                return "Available " + info.availMem / (1024 * 1024) + " MiB | Total "
+                        + info.totalMem / (1024 * 1024) + " MiB";
+            case "logs": return log.contents();
+            case "debug on":
+            case "debug off":
+                log.verbose = command.equals("debug on");
+                prefs.edit().putBoolean("verbose", log.verbose).apply();
+                log.event(log.verbose ? "Debug logging enabled" : "Debug logging disabled");
+                return log.verbose ? "Debug logging on." : "Debug logging off.";
+            default: return "Unknown command. Type help.";
+        }
+    }
+    private void closeTerminal() {
+        if (terminalView == null) return;
+        android.view.inputmethod.InputMethodManager ime = (android.view.inputmethod.InputMethodManager)
+                getSystemService(INPUT_METHOD_SERVICE);
+        if (ime != null) ime.hideSoftInputFromWindow(terminalView.getWindowToken(), 0);
+        terminalView.close();
+        layers.removeView(terminalView);
+        terminalView = null;
+        getWindow().setSoftInputMode(previousSoftInputMode);
+        gameRoot.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_AUTO);
+        board.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
     }
     private void openChat() {
         if (chatView != null || aiAccess.tier() == 0) return;
@@ -1016,6 +1090,7 @@ public final class MainActivity extends Activity {
         if (updateDialog != null) updateDialog.dismiss();
         if (aiBilling != null) aiBilling.close();
         if (chatView != null) { chatView.close(); chatView = null; }
+        if (terminalView != null) { terminalView.close(); terminalView = null; }
         super.onDestroy();
     }
     @Override protected void onPause() {
@@ -1046,6 +1121,7 @@ public final class MainActivity extends Activity {
         out.putInt("score", s.score);
         out.putInt("phase", s.phase);
         out.putBoolean("chatShowing", chatView != null);
+        out.putBoolean("terminalShowing", terminalView != null);
         out.putInt("bossCell", game.boss.cell());
         out.putBoolean("bossPromptSeen", bossPromptSeen);
         out.putBoolean("bossDialogShowing", bossDialog != null && bossDialog.isShowing());
