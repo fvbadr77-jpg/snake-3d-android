@@ -8,6 +8,8 @@ import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.speech.RecognizerIntent;
 import android.speech.tts.TextToSpeech;
 import android.text.InputFilter;
@@ -39,6 +41,28 @@ final class SnakeChatView extends LinearLayout {
     private final TextView mode, send, clear, modelButton;
     private TextToSpeech speech;
     private boolean speechReady, pending, downloading, closed;
+    private boolean waitingForMemory, foreground = true;
+    private long availableMemory;
+    private TextView waitStatus;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable pollMemory = new Runnable() {
+        @Override public void run() {
+            if (closed || !foreground || !waitingForMemory) return;
+            SnakeLocalModel.MemoryStatus status = local.memoryStatus();
+            availableMemory = status.available;
+            if (!status.supported) {
+                waitingForMemory = false; pending = false;
+                store.add("assistant", "On-device AI is unavailable on this device.", null);
+                render();
+            } else if (status.ready) {
+                waitingForMemory = false;
+                startLocalReply();
+            } else {
+                if (waitStatus != null) waitStatus.setText(memoryMessage());
+                handler.postDelayed(this, 5000);
+            }
+        }
+    };
 
     SnakeChatView(Activity activity, Supplier<SnakeChat.Context> context, Runnable back) {
         super(activity);
@@ -191,6 +215,13 @@ final class SnakeChatView extends LinearLayout {
                     .setPositiveButton("OK", null).show();
             return;
         }
+        if (!local.hasDownloadSpace()) {
+            new AlertDialog.Builder(activity).setTitle("Not enough storage")
+                    .setMessage("Free space is needed for the 491 MB model and temporary files. "
+                            + "Snake will not delete or clean your files. You can retry when space is available.")
+                    .setPositiveButton("OK", null).show();
+            return;
+        }
         new AlertDialog.Builder(activity).setTitle("Install on-device AI?")
                 .setMessage("Download the Qwen2.5 0.5B model from Hugging Face. It uses 491 MB of data and storage. Wi-Fi is recommended. After installation, replies run on this device.")
                 .setNegativeButton("Cancel", null).setPositiveButton("Download", (d, w) -> {
@@ -204,6 +235,7 @@ final class SnakeChatView extends LinearLayout {
     }
     private void render() {
         messages.removeAllViews();
+        waitStatus = null;
         for (SnakeChatStore.Message m : store.messages) {
             boolean user = m.role.equals("user");
             TextView bubble = label((user ? "You" : "Snake Ai") + "\n" + m.text, 15, WHITE, false);
@@ -213,7 +245,18 @@ final class SnakeChatView extends LinearLayout {
             p.setMargins(user ? dp(32) : 0, dp(4), user ? 0 : dp(32), dp(4));
             messages.addView(bubble, p);
         }
-        if (pending) messages.addView(label("Snake Ai is replying…", 14, MUTED, false));
+        if (waitingForMemory) {
+            waitStatus = label(memoryMessage(), 14, MUTED, false);
+            messages.addView(waitStatus);
+            TextView cancel = button("Cancel waiting", PANEL, WHITE);
+            cancel.setOnClickListener(v -> {
+                waitingForMemory = false; pending = false;
+                handler.removeCallbacks(pollMemory);
+                store.add("assistant", "The AI request was canceled while waiting for RAM.", null);
+                render();
+            });
+            messages.addView(cancel, dp(140), dp(40));
+        } else if (pending) messages.addView(label("Snake Ai is replying…", 14, MUTED, false));
         send.setAlpha(pending ? .5f : 1f); send.setEnabled(!pending); clear.setEnabled(!pending);
         scroll.post(() -> scroll.smoothScrollTo(0, messages.getHeight()));
     }
@@ -236,18 +279,38 @@ final class SnakeChatView extends LinearLayout {
                 }
             });
         } else if (local.installed()) {
-            pending = true; render();
-            local.generate(store.recent(), reply -> {
+            SnakeLocalModel.MemoryStatus status = local.memoryStatus();
+            pending = true;
+            if (!status.supported) {
+                pending = false;
+                store.add("assistant", "On-device AI is unavailable on this device.", null);
+                render();
+            } else if (!status.ready) {
+                waitingForMemory = true;
+                availableMemory = status.available;
+                render();
+                if (foreground) handler.postDelayed(pollMemory, 5000);
+            } else startLocalReply();
+        } else offline(text);
+    }
+    private String memoryMessage() {
+        return "Waiting for 1.5 GB of available RAM. Android reports about "
+                + (availableMemory / (1024 * 1024)) + " MiB available. "
+                + "Snake will retry while this screen is open. No apps or files will be cleared.";
+    }
+    private void startLocalReply() {
+        render();
+        local.generate(store.recent(), reply -> {
                 if (closed) return;
                 pending = false;
                 if (reply == null || reply.isEmpty()) {
-                    Toast.makeText(activity, "Local AI could not reply. Using a game tip.", Toast.LENGTH_LONG).show();
-                    offline(text);
+                    Toast.makeText(activity, "Local AI could not reply. Please try again.", Toast.LENGTH_LONG).show();
+                    store.add("assistant", "Local AI could not reply. Please try again.", null);
+                    render();
                 } else {
                     store.add("assistant", reply, null); render(); speak(reply);
                 }
-            });
-        } else offline(text);
+        });
     }
     private void offline(String text) {
         SnakeChat.Answer answer = SnakeChat.reply(text, store.topic, context.get());
@@ -284,7 +347,18 @@ final class SnakeChatView extends LinearLayout {
             speech.speak(text, TextToSpeech.QUEUE_FLUSH, null, "snake-reply");
     }
     void close() {
-        closed = true; client.close(); local.close();
+        closed = true; handler.removeCallbacks(pollMemory); client.close(); local.close();
         if (speech != null) { speech.stop(); speech.shutdown(); speech = null; }
+    }
+    void hostPause() {
+        foreground = false;
+        handler.removeCallbacks(pollMemory);
+    }
+    void hostResume() {
+        foreground = true;
+        if (waitingForMemory) {
+            handler.removeCallbacks(pollMemory);
+            handler.post(pollMemory);
+        }
     }
 }

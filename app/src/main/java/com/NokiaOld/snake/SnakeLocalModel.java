@@ -20,6 +20,7 @@ import javax.net.ssl.HttpsURLConnection;
 /** Private, on-device Qwen model. The model is downloaded only after the player opts in. */
 final class SnakeLocalModel {
     static final long SIZE = 491400032L;
+    static final long REQUIRED_AVAILABLE_RAM = 1536L * 1024 * 1024;
     static final String SHA256 = "74a4da8c9fdbcd15bd1f6d01d621410d31c6fc00986f5eb687824e7b93d7a9db";
     static final String URL_STRING = "https://huggingface.co/Qwen/Qwen2.5-0.5B-Instruct-GGUF/resolve/"
             + "9217f5db79a29953eb74d5343926648285ec7e67/qwen2.5-0.5b-instruct-q4_k_m.gguf";
@@ -32,9 +33,10 @@ final class SnakeLocalModel {
     private static native void nativeRelease();
     private final Context app;
     private final File dir, model, partial;
-    private final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private static final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final Handler main = new Handler(Looper.getMainLooper());
     private final AtomicBoolean canceled = new AtomicBoolean();
+    private volatile boolean modelLoaded;
     private boolean closed;
 
     SnakeLocalModel(Context context) {
@@ -56,6 +58,30 @@ final class SnakeLocalModel {
         ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
         if (am != null) am.getMemoryInfo(info);
         return nativeAvailable() && (am == null || (!am.isLowRamDevice() && info.totalMem >= 1536L * 1024 * 1024));
+    }
+    static boolean enoughMemory(long available, boolean lowMemory) {
+        return !lowMemory && available >= REQUIRED_AVAILABLE_RAM;
+    }
+    static final class MemoryStatus {
+        final boolean supported, ready;
+        final long available;
+        MemoryStatus(boolean supported, boolean ready, long available) {
+            this.supported = supported; this.ready = ready; this.available = available;
+        }
+    }
+    MemoryStatus memoryStatus() {
+        ActivityManager am = (ActivityManager) app.getSystemService(Context.ACTIVITY_SERVICE);
+        if (am == null || !nativeAvailable()) return new MemoryStatus(false, false, 0);
+        ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+        am.getMemoryInfo(info);
+        boolean supported = !am.isLowRamDevice() && info.totalMem >= REQUIRED_AVAILABLE_RAM;
+        // A loaded model already uses RAM. Requiring another 1.5 GiB would prevent further replies.
+        return new MemoryStatus(supported, supported && (modelLoaded || enoughMemory(info.availMem, info.lowMemory)), info.availMem);
+    }
+    boolean hasDownloadSpace() {
+        File files = app.getFilesDir();
+        long offset = partial.isFile() && partial.length() <= SIZE ? partial.length() : 0;
+        return files.getUsableSpace() >= SIZE - offset + 64L * 1024 * 1024;
     }
     boolean installed() { return model.isFile() && model.length() == SIZE; }
     void download(Progress progress, Done done) {
@@ -147,9 +173,12 @@ final class SnakeLocalModel {
         worker.execute(() -> {
             String output = null;
             try {
-                if (nativeAvailable() && installed()) {
+                if (!canceled.get() && nativeAvailable() && installed()) {
                     byte[] bytes = nativeGenerate(model.getAbsolutePath(), prompt.getBytes(StandardCharsets.UTF_8));
-                    if (bytes != null) output = new String(bytes, StandardCharsets.UTF_8).trim();
+                    if (bytes != null) {
+                        modelLoaded = true;
+                        output = new String(bytes, StandardCharsets.UTF_8).trim();
+                    }
                 }
             } catch (RuntimeException | LinkageError ignored) {}
             final String result = output;
@@ -176,6 +205,7 @@ final class SnakeLocalModel {
             String error = null;
             try {
                 if (nativeAvailable()) nativeRelease();
+                modelLoaded = false;
                 if ((model.exists() && !model.delete()) || (partial.exists() && !partial.delete()))
                     error = "Could not remove the model.";
             } catch (RuntimeException | LinkageError e) { error = "Could not remove the model."; }
@@ -187,5 +217,12 @@ final class SnakeLocalModel {
         canceled.set(true);
         if (nativeAvailable()) nativeCancel();
     }
-    void close() { closed = true; cancel(); worker.shutdownNow(); }
+    void close() {
+        closed = true;
+        cancel();
+        worker.execute(() -> {
+            if (nativeAvailable()) nativeRelease();
+            modelLoaded = false;
+        });
+    }
 }

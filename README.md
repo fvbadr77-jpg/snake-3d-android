@@ -16,6 +16,12 @@ At score 10, the Snake boss offers a choice. Apologize to continue normally, or 
 
 **Console** displays recent session events. Turn on **Debug logging** for movement and tick details. The log is held in memory and does not include profile names.
 
+## Debug release updates
+
+Snake checks public GitHub releases for a newer published debug APK when the app opens, at most once every six hours. The alert opens the matching GitHub release page only if you choose **View download**. Choose **Later** to dismiss it for 24 hours. You can also use **Console → Check for Snake updates** to check immediately. Snake never installs updates automatically or deletes files to make room. Internet access is needed to check GitHub.
+
+The on-device chat model needs approximately 550 MB of free storage to download. When a chat request needs to load the model, Snake waits for Android to report at least 1.5 GiB of available RAM and retries while the chat screen is open. You can cancel the wait. A device with 3 GB of total RAM may have less available at a given time. Android manages RAM and storage separately, and Snake does not close other apps or clear system files. Available RAM is an estimate, and some devices may never reach the threshold.
+
 ## Handset images and footage
 
 The playable handset displays use photographs with locally rendered Snake games.

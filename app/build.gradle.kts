@@ -21,8 +21,8 @@ android {
         val chatUrl = providers.gradleProperty("snakeChatUrl").orElse("").get()
         require(chatUrl.isEmpty() || chatUrl.matches(Regex("https://[A-Za-z0-9./_:-]+")))
         buildConfigField("String", "SNAKE_CHAT_URL", 34.toChar() + chatUrl + 34.toChar())
-        versionCode = 7
-        versionName = "1.6"
+        versionCode = 8
+        versionName = "1.7.0"
 
     }
 

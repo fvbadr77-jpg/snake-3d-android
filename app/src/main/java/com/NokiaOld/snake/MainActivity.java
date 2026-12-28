@@ -63,6 +63,40 @@ public final class MainActivity extends Activity {
     private SnakeEntitlements aiAccess;
     private SnakeBilling aiBilling;
     private SnakeChatView chatView;
+    private SnakeUpdates.Release pendingUpdate;
+    private AlertDialog updateDialog;
+    private boolean updateChecking, manualUpdateCheck;
+    private static final long UPDATE_INTERVAL = 6L * 60 * 60 * 1000;
+    private static final long UPDATE_SNOOZE = 24L * 60 * 60 * 1000;
+    private final Runnable showPendingUpdate = new Runnable() {
+        @Override public void run() {
+            if (!resumed || pendingUpdate == null) return;
+            if (!hasWindowFocus() || intro != null || game.phase == Game.RUNNING
+                    || phoneLayer != null || milestoneLayer != null || chatView != null
+                    || aiDialog != null || bossDialog != null || updateDialog != null) {
+                handler.postDelayed(this, 4000);
+                return;
+            }
+            SnakeUpdates.Release release = pendingUpdate;
+            pendingUpdate = null;
+            prefs.edit().putString("updatePromptTag", release.tag)
+                    .putLong("updatePromptTime", System.currentTimeMillis()).apply();
+            updateDialog = new AlertDialog.Builder(MainActivity.this)
+                    .setTitle("Snake update available")
+                    .setMessage(release.tag + " is available on GitHub. Downloading and installing are optional. "
+                            + "Android may need free storage to install the APK. Snake will not clear your files.")
+                    .setNegativeButton("Later", null)
+                    .setPositiveButton("View download", (d, which) -> {
+                        try {
+                            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(release.url())));
+                        } catch (android.content.ActivityNotFoundException e) {
+                            Toast.makeText(MainActivity.this, "No browser is available.", Toast.LENGTH_LONG).show();
+                        }
+                    }).create();
+            updateDialog.setOnDismissListener(d -> updateDialog = null);
+            updateDialog.show();
+        }
+    };
     private int previousSoftInputMode;
     private TextView aiTalk;
     private AlertDialog aiDialog;
@@ -837,6 +871,9 @@ public final class MainActivity extends Activity {
         TextView hint = text("Session events are kept in memory.", 12, MUTED, false);
         panel.addView(hint);
         gap(panel, 8, false);
+        TextView updates = headerButton("Check for Snake updates");
+        panel.addView(updates, -1, dp(42));
+        gap(panel, 8, false);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackground(shape(BG, 12, EDGE));
         TextView output = text(log.contents(), 12, WHITE, false);
@@ -862,6 +899,10 @@ public final class MainActivity extends Activity {
                 .setPositiveButton("Done", null).setNegativeButton("Clear", null)
                 .setNeutralButton("Replay intro", (d, which) -> beginIntro()).create();
         dialog.setOnShowListener(d -> {
+            updates.setOnClickListener(v -> {
+                dialog.dismiss();
+                checkForUpdates(true);
+            });
             preview.setOnClickListener(v -> {
                 dialog.dismiss();
                 milestonePreview = true;
@@ -917,23 +958,70 @@ public final class MainActivity extends Activity {
         handler.removeCallbacks(step);
         if (resumed && game.phase == Game.RUNNING) handler.postDelayed(step, game.intervalMillis());
     }
+    private void checkForUpdates(boolean manual) {
+        if (updateChecking) {
+            if (manual) {
+                manualUpdateCheck = true;
+                Toast.makeText(this, "Checking for updates…", Toast.LENGTH_SHORT).show();
+            }
+            return;
+        }
+        long now = System.currentTimeMillis();
+        long last = prefs.getLong("updateCheckTime", 0);
+        if (!manual && last > 0 && now >= last && now - last < UPDATE_INTERVAL) return;
+        updateChecking = true;
+        manualUpdateCheck = manual;
+        prefs.edit().putLong("updateCheckTime", now).apply();
+        SnakeUpdates.check((release, failed) -> {
+            updateChecking = false;
+            boolean requested = manualUpdateCheck;
+            manualUpdateCheck = false;
+            if (isFinishing() || isDestroyed()) return;
+            if (failed) {
+                if (requested && resumed) Toast.makeText(this, "Could not check GitHub. Try again later.", Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (release == null || !SnakeUpdates.isNewer(release.tag, BuildConfig.VERSION_NAME)) {
+                if (requested && resumed) Toast.makeText(this, "No newer debug release found.", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            long prompted = prefs.getLong("updatePromptTime", 0);
+            boolean snoozed = release.tag.equals(prefs.getString("updatePromptTag", ""))
+                    && now >= prompted && now - prompted < UPDATE_SNOOZE;
+            if (requested || !snoozed) {
+                pendingUpdate = release;
+                handler.removeCallbacks(showPendingUpdate);
+                if (resumed) handler.postDelayed(showPendingUpdate, 800);
+            }
+        });
+    }
     @Override protected void onResume() {
         super.onResume();
         resumed = true;
         aiAccess.claimDaily();
         aiBilling.connect();
         board.onResume();
+        checkForUpdates(false);
+        if (pendingUpdate != null) {
+            handler.removeCallbacks(showPendingUpdate);
+            handler.postDelayed(showPendingUpdate, 800);
+        }
+        if (chatView != null) chatView.hostResume();
         if (intro != null) handler.postDelayed(introStep, 450);
         schedule();
         schedulePhone();
     }
     @Override protected void onDestroy() {
+        handler.removeCallbacks(showPendingUpdate);
+        if (updateDialog != null) updateDialog.dismiss();
         if (aiBilling != null) aiBilling.close();
         if (chatView != null) { chatView.close(); chatView = null; }
         super.onDestroy();
     }
     @Override protected void onPause() {
         resumed = false;
+        handler.removeCallbacks(showPendingUpdate);
+        if (chatView != null) chatView.hostPause();
         handler.removeCallbacks(step);
         handler.removeCallbacks(phoneStep);
         if (phoneGame != null && phoneGame.phase == Game.RUNNING) {
